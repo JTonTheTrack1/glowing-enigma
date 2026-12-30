@@ -1,0 +1,1950 @@
+// ============================================================================
+// BEST Cheat for Chess.com & Lichess v18.0.0 — 01-core.js
+// Core Runtime, Engine Registry, State, Settings & Storage
+// Generated from src/ by scripts/build.mjs (unminified, readable source).
+// ============================================================================
+(function () {
+    "use strict";
+
+    const root = typeof globalThis !== "undefined" ? globalThis : window;
+    const __BC = (root.__BEST_CHESS_MODULES__ = root.__BEST_CHESS_MODULES__ || {
+        defs: Object.create(null),
+        cache: Object.create(null),
+        define(id, factory) {
+            this.defs[id] = factory;
+        },
+        has(id) {
+            return Boolean(this.defs[id]);
+        },
+        require(id) {
+            if (this.cache[id]) return this.cache[id].exports;
+            const factory = this.defs[id];
+            if (!factory) throw new Error("[BestChess] Missing module: " + id);
+            const module = { id, exports: {} };
+            this.cache[id] = module;
+            try {
+                factory(module, module.exports, (dep) => this.require(dep));
+            } catch (err) {
+                delete this.cache[id];
+                throw err;
+            }
+            return module.exports;
+        }
+    });
+
+    // --- module: core/runtime.js ---
+    __BC.define("core/runtime.js", function (module, exports, require) {
+        // Shared mutable runtime state inside the isolated userscript sandbox.
+        const root = typeof globalThis !== "undefined" ? globalThis : window;
+
+        const RT = (root.__BEST_CHESS_RT__ = root.__BEST_CHESS_RT__ || {
+            syntheticActive: false,
+            flushBgRafsFn: null,
+            sfUiMount: null,
+            sfUiRoot: null,
+            engineInitTimer: null,
+            ingestLichessPuzzlePayload: null,
+            hookCcWsInstance: null,
+            lichessSolStore: {
+                pendingPayloads: [],
+                stepsById: {},
+                byBoard: {},
+                fetchedIds: new Set(),
+                inflightCount: 0,
+                grabInit: null
+            },
+            cgCache: {
+                initData: undefined,
+                pathAtLoad: typeof location !== "undefined" ? location.pathname : "",
+                lastHref: "",
+                lastInitScanAt: 0,
+                lastDomMovesSig: "",
+                timeline: [],
+                startFen: "",
+                viewedPly: 0,
+                latestPly: 0,
+                playedMoves: 0,
+                lastPlyCount: 0,
+                playingColor: null,
+                gameOver: false,
+                lastSyncAt: 0
+            }
+        });
+
+        Object.assign(exports, { RT });
+    });
+
+    // --- module: engines/registry.js ---
+    __BC.define("engines/registry.js", function (module, exports, require) {
+        const STOCKFISH_ICON = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v2H5v-2zm1-1c0-5.5 1.8-11.5 5.2-15.8L12.8 5l1.8-2 .7 2.5L19 8.5c.5.5.2 2.3-1 2.7l-2.8.4c-1.2.2-2-.6-2.4-1.4.4 2.8 3.4 5 4.8 8.8H6z"/></svg>`;
+
+        // --- LOCAL ENGINE REGISTRY ---
+        const LOCAL_ENGINES = [
+            {
+                id:              "sf19_lite",
+                label:           "Stockfish 19 Lite (Latest NNUE · 1.8 MB)",
+                cdn:             "github",
+                format:          "wasm",
+                cacheKey:        "sf19_lite",
+                jsUrl:           "https://github.com/nmrugg/stockfish.js/releases/download/v19.0.1/stockfish-19-lite-single.js",
+                wasmUrl:         "https://github.com/nmrugg/stockfish.js/releases/download/v19.0.1/stockfish-19-lite-single.wasm",
+                approxBytes:     1845971,
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 64, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 20 },
+            },
+            {
+                id:              "sf19_full",
+                label:           "Stockfish 19 Full (Full NNUE · 94.6 MB)",
+                cdn:             "github",
+                format:          "wasm",
+                cacheKey:        "sf19_full",
+                jsUrl:           "https://github.com/nmrugg/stockfish.js/releases/download/v19.0.1/stockfish-19-single.js",
+                wasmUrl:         "https://github.com/nmrugg/stockfish.js/releases/download/v19.0.1/stockfish-19-single.wasm",
+                approxBytes:     99169054,
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 128, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 0 },
+            },
+            {
+                id:              "sf19_asm",
+                label:           "Stockfish 19 asm.js (Zero WASM · Pure JS)",
+                cdn:             "github",
+                format:          "asmjs",
+                cacheKey:        "sf19_asm",
+                jsUrl:           "https://github.com/nmrugg/stockfish.js/releases/download/v19.0.1/stockfish-19-asm.js",
+                wasmUrl:         null,
+                approxBytes:     3155627,
+                maxDepth:        22,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         false,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 32, moveOverhead: 100, skillLevel: 20, minThinkTime: 20 },
+            },
+            {
+                id:              "sf18_lite",
+                label:           "Stockfish 18.0.8 Lite (NNUE · 6.9 MB)",
+                cdn:             "unpkg",
+                format:          "wasm",
+                cacheKey:        "sf18_lite",
+                jsUrl:           "https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.js",
+                wasmUrl:         "https://unpkg.com/stockfish@18.0.8/bin/stockfish-18-lite-single.wasm",
+                approxBytes:     7240000,
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 64, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 0 },
+            },
+            {
+                id:              "sf18_05",
+                label:           "Stockfish 18.0.5 Full (Full NNUE · 108 MB)",
+                cdn:             "unpkg",
+                format:          "wasm",
+                cacheKey:        "sf18_05",
+                jsUrl:           "https://unpkg.com/stockfish@18.0.5/bin/stockfish-18-single.js",
+                wasmUrl:         "https://unpkg.com/stockfish@18.0.5/bin/stockfish-18-single.wasm",
+                approxBytes:     113000000,
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 128, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 0 },
+            },
+            {
+                id:              "sf17_1_lite",
+                label:           "Stockfish 17.1 Lite (NNUE · 7.0 MB)",
+                cdn:             "unpkg",
+                format:          "wasm",
+                cacheKey:        "sf17_1_lite",
+                jsUrl:           "https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.js",
+                wasmUrl:         "https://unpkg.com/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232.wasm",
+                approxBytes:     7340000,
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 64, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 0 },
+            },
+            {
+                id:              "sf16_00",
+                label:           "Stockfish 16.0 (NNUE · Ultra Light 0.5 MB)",
+                cdn:             "jsdelivr",
+                format:          "wasm",
+                cacheKey:        "sf16_00",
+                jsUrl:           "https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/stockfish-nnue-16-single.js",
+                wasmUrl:         "https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/stockfish-nnue-16-single.wasm",
+                approxBytes:     139594,
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 64, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 20 },
+            },
+            {
+                id:              "sf11_00",
+                label:           "Stockfish 11.0 (Classical HCE · 1.3 MB)",
+                cdn:             "jsdelivr",
+                format:          "wasm",
+                cacheKey:        "sf11_00",
+                jsUrl:           "https://cdn.jsdelivr.net/npm/stockfish@11.0.0/src/stockfish.js",
+                wasmUrl:         "https://cdn.jsdelivr.net/npm/stockfish@11.0.0/src/stockfish.wasm",
+                approxBytes:     409317,
+                maxDepth:        20,
+                hasHash:         true,
+                hasMoveOverhead: false,
+                hasSlowMover:    true,
+                hasSkillLevel:   true,
+                hasNNUE:         false,
+                hasWDL:          false,
+                hasContempt:     true,
+                hasMinThink:     true,
+                defaults: { hashMB: 32, slowMover: 100, skillLevel: 20,
+                            contempt: 24, minThinkTime: 20 },
+            },
+            {
+                id:              "sf10_02",
+                label:           "Stockfish 10.0.2 (asm.js · 1.5 MB)",
+                cdn:             "cdnjs",
+                format:          "asmjs",
+                cacheKey:        "sf10_02",
+                jsUrl:           "https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js",
+                wasmUrl:         null,
+                approxBytes:     1500000,
+                maxDepth:        20,
+                hasHash:         true,
+                hasMoveOverhead: false,
+                hasSlowMover:    true,
+                hasSkillLevel:   true,
+                hasNNUE:         false,
+                hasWDL:          false,
+                hasContempt:     true,
+                hasMinThink:     true,
+                defaults: { hashMB: 32, slowMover: 100, skillLevel: 20,
+                            contempt: 24, minThinkTime: 20 },
+            },
+            {
+                id:              "sf9_00",
+                label:           "Stockfish 9.0.0 (asm.js · 1.2 MB)",
+                cdn:             "cdnjs",
+                format:          "asmjs",
+                cacheKey:        "sf9_00",
+                jsUrl:           "https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/9.0.0/stockfish.js",
+                wasmUrl:         null,
+                approxBytes:     1200000,
+                maxDepth:        18,
+                hasHash:         true,
+                hasMoveOverhead: false,
+                hasSlowMover:    true,
+                hasSkillLevel:   true,
+                hasNNUE:         false,
+                hasWDL:          false,
+                hasContempt:     true,
+                hasMinThink:     true,
+                defaults: { hashMB: 16, slowMover: 100, skillLevel: 20,
+                            contempt: 24, minThinkTime: 20 },
+            },
+            {
+                id:              "maia3_5m",
+                label:           "Maia-3 5M (Human-Like NN · ~21 MB)",
+                cdn:             "jsdelivr",
+                format:          "onnx",
+                maiaVariant:     "5m",
+                onnxUrl:         "https://cdn.jsdelivr.net/npm/maia3-js@0.2.0/models/maia3_5m.onnx",
+                approxBytes:     22550022,
+                cacheKey:        "maia3_5m",
+                maxDepth:        1,
+                hasHash:         false,
+                hasMoveOverhead: false,
+                hasSlowMover:    false,
+                hasSkillLevel:   false,
+                hasNNUE:         false,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     false,
+                hasMaiaElo:      true,
+                defaults: { maiaElo: 1500, maiaTemp: 0.0, maiaTopP: 0.95 },
+            },
+            {
+                id:              "maia3_23m",
+                label:           "Maia-3 23M (Human-Like NN · ~88 MB)",
+                cdn:             "huggingface",
+                format:          "onnx",
+                maiaVariant:     "23m",
+                onnxUrl:         "https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_23m.onnx",
+                approxBytes:     92628155,
+                cacheKey:        "maia3_23m",
+                maxDepth:        1,
+                hasHash:         false,
+                hasMoveOverhead: false,
+                hasSlowMover:    false,
+                hasSkillLevel:   false,
+                hasNNUE:         false,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     false,
+                hasMaiaElo:      true,
+                defaults: { maiaElo: 1500, maiaTemp: 0.0, maiaTopP: 0.95 },
+            },
+            {
+                id:              "maia3_79m",
+                label:           "Maia-3 79M (Full Human NN · ~299 MB)",
+                cdn:             "huggingface",
+                format:          "onnx",
+                maiaVariant:     "79m",
+                onnxUrl:         "https://huggingface.co/cemoss17/maia3-onnx/resolve/main/maia3_79m.onnx",
+                approxBytes:     313330925,
+                cacheKey:        "maia3_79m",
+                maxDepth:        1,
+                hasHash:         false,
+                hasMoveOverhead: false,
+                hasSlowMover:    false,
+                hasSkillLevel:   false,
+                hasNNUE:         false,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     false,
+                hasMaiaElo:      true,
+                defaults: { maiaElo: 1500, maiaTemp: 0.0, maiaTopP: 0.95 },
+            },
+        ];
+
+        const getEngineById = (id) => LOCAL_ENGINES.find(e => e.id === id) || LOCAL_ENGINES[0];
+
+        Object.assign(exports, {
+            STOCKFISH_ICON,
+            LOCAL_ENGINES,
+            getEngineById
+        });
+    });
+
+    // --- module: core/state.js ---
+    __BC.define("core/state.js", function (module, exports, require) {
+        // --- STATE MANAGEMENT ---
+        const state = {
+            board: null,
+            isThinking: false,
+            ui: {},
+            lastSentFEN: "",
+            lastSanitizedBoardFEN: "",
+            lastMoveResult: "Awaiting next move...",
+            lastLiveResult: "Start a match to see live engine recommendations.",
+            moveTargetTime: 0,
+            calculatedDelay: 0,
+            localEngine: null,
+            engineLoadingInProgress: false,
+            engineStatus: "not_installed",
+            currentCloudRequest: null,
+            activeCloudApi: "chessapi",
+            cloudCooldowns: { chessapi: 0, chessvox: 0, sfonline: 0, tablebase: 0 },
+            lastCloudSource: "",
+            currentBestMove: null,
+            currentPV: [],
+            analysisStartTime: 0,
+            h: 180, s: 100, l: 50,
+            newGameObserver: null,
+            queueTimeout: null,
+            localEval: null,
+            localMate: null,
+            localPV: null,
+            localDepth: null,
+            lastSeenFEN: "",
+            playingAs: null,
+            pendingManualMove: false,
+            lastGrade: null,
+            lastUserGrade: null,
+            lastOppGrade: null,
+            _chosenDelayMs: 0,
+            gradeSnapshots: {},
+            gradesByMoveKey: {},
+            ccTimeline: [],
+            ccActiveIdx: 0,
+            isBrowsingHistory: false,
+            lastPagePath: typeof location !== "undefined" ? location.pathname : "/",
+            pendingGrades: [],
+            graderEngine: null,
+            graderReady: false,
+            graderLoading: false,
+            graderSearching: false,
+            graderQueue: [],
+            graderActiveFen: null,
+            graderMultiPV: {},
+            graderLiveDepth: 0,
+            graderStopSent: false,
+            graderAborted: false,
+            graderMode: "grade",
+            graderActiveIsCand: false,
+            graderCandQueue: [],
+            graderBlobUrls: [],
+
+            uiVisible: true,
+            hudEvalTxt: "0.0",
+            hudStatus: { text: "Ready", color: "#8b949e" },
+            hudMove: "--",
+            gradeTally: null,
+            gradeBreakdownOpen: false,
+            activeMainTab: "engine",
+            lastCandidates: [],
+            visuals: [],
+            shadow: null,
+            pzMoveIdx: 0,
+            pzSolvedCount: 0,
+            pzBattleTotalSec: 180,
+            pzPaceTag: "",
+            activeGameRecord: null,
+            replayGame: null,
+            replayPly: 0,
+            replayPlaying: false,
+            replaySpeed: "real",
+            replayFlipped: false,
+            replayShowBest: true,
+            replayTab: "moves",
+            _replayTimer: null,
+            _replayTickTimer: null,
+            _replayFrameStartAt: 0,
+            _replayFrameDurMs: 0,
+            _replayFrameGameMs: 0,
+            _replayStartWMs: null,
+            _replayStartBMs: null,
+            autoQueuePlayedCount: 0,
+            _gameSessionSeq: 0,
+            _replayGraderJob: null,
+            _replayGradingActive: false
+        };
+
+        const HUMAN_PRESETS = {
+            beginner:     { targetTop1: 0.16, targetAcpl: 120, temp: 52, critMissRate: 0.56, maxCritLoss: 320, baseBudget: 260, minEvenFloor: -320, tankScale: 0.25, minDepthAdj: -8, maxHumanDepth: 5  },
+            novice:       { targetTop1: 0.21, targetAcpl: 92,  temp: 42, critMissRate: 0.46, maxCritLoss: 250, baseBudget: 200, minEvenFloor: -260, tankScale: 0.35, minDepthAdj: -7, maxHumanDepth: 6  },
+            casual:       { targetTop1: 0.26, targetAcpl: 72,  temp: 32, critMissRate: 0.36, maxCritLoss: 195, baseBudget: 155, minEvenFloor: -210, tankScale: 0.45, minDepthAdj: -6, maxHumanDepth: 7  },
+            intermediate: { targetTop1: 0.30, targetAcpl: 56,  temp: 26, critMissRate: 0.30, maxCritLoss: 160, baseBudget: 120, minEvenFloor: -175, tankScale: 0.55, minDepthAdj: -5, maxHumanDepth: 8  },
+            club:         { targetTop1: 0.35, targetAcpl: 42,  temp: 21, critMissRate: 0.22, maxCritLoss: 130, baseBudget: 90,  minEvenFloor: -140, tankScale: 0.65, minDepthAdj: -3, maxHumanDepth: 10 },
+            expert:       { targetTop1: 0.41, targetAcpl: 26,  temp: 15, critMissRate: 0.14, maxCritLoss: 95,  baseBudget: 50,  minEvenFloor: -95,  tankScale: 0.80, minDepthAdj: -2, maxHumanDepth: 13 },
+            master:       { targetTop1: 0.46, targetAcpl: 17,  temp: 12, critMissRate: 0.08, maxCritLoss: 75,  baseBudget: 34,  minEvenFloor: -65,  tankScale: 1.00, minDepthAdj:  0, maxHumanDepth: 17 },
+            tal:          { targetTop1: 0.49, targetAcpl: 18,  temp: 13, critMissRate: 0.07, maxCritLoss: 75,  baseBudget: 42,  minEvenFloor: -70,  tankScale: 1.08, minDepthAdj:  1, maxHumanDepth: 19 },
+            hikaru:       { targetTop1: 0.54, targetAcpl: 12,  temp: 9,  critMissRate: 0.04, maxCritLoss: 55,  baseBudget: 24,  minEvenFloor: -45,  tankScale: 1.15, minDepthAdj:  1, maxHumanDepth: 20 },
+            gm:           { targetTop1: 0.65, targetAcpl: 8,   temp: 6,  critMissRate: 0.02, maxCritLoss: 35,  baseBudget: 12,  minEvenFloor: -25,  tankScale: 1.20, minDepthAdj:  3, maxHumanDepth: 22 },
+            stealth:      { targetTop1: 0.78, targetAcpl: 4,   temp: 3,  critMissRate: 0.00, maxCritLoss: 0,   baseBudget: 5,   minEvenFloor: -10,  tankScale: 1.10, minDepthAdj:  4, maxHumanDepth: 25 }
+        };
+
+        const DEFAULT_SETTINGS = {
+            engineMode: "cloud",
+            moveSelection: "best",
+            depth: 18,
+            autoFallback: true,
+            humanMode: false,
+            humanPreset: "master",
+            humanTimingMode: "auto",
+            skillReduction: 50,
+            openingBook: true,
+            playerBookEnabled: false,
+            playerBookSite: "chesscom",
+            playerBookUser: "",
+            openingToggles: {},
+            openingPlayerStats: null,
+            scrambleMode: false,
+
+            scrambleThresholdSec: 13,
+            scrambleMinDelay: 0.2,
+            scrambleMaxDelay: 0.7,
+            scramblePremoveMode: "smart",
+            moveKeybind: "None",
+            uiKeybind: "Alt+H",
+            panelLayout: "double",
+            compactMode: false,
+            panicHideOverlays: true,
+            streamerMousePreset: "custom",
+            streamerHideTargets: {
+                panel: true,
+                tally: true,
+                evalBar: true,
+                arrows: true,
+                grades: true,
+                tactical: true,
+                ghost: true,
+                studioBoard: true,
+                studioMouse: true,
+                modals: true
+            },
+            moveAudio: false,
+            moveAudioMode: "best",
+            moveAudioStyle: "standard",
+            moveAudioRate: 1.0,
+            moveAudioVolume: 0.9,
+            language: "en",
+            autoQueueDelay: 2,
+            autoQueueMinDelay: 2,
+            autoQueueMaxDelay: 5,
+            autoQueueMaxGames: 0,
+            autoQueueHumanDelay: false,
+            autoRematch: false,
+            autoRematchMode: "accept",
+            autoRematchDelay: 1.5,
+            uiPreset: "basic",
+            menuAnimationLevel: "low",
+            advAccentColor: "#58a6ff",
+            advCardStyle: "glass",
+            advGradientBg: true,
+            advRadius: 14,
+            advBlur: 22,
+            advGlow: 55,
+            advDensity: "normal",
+            advFontScale: 100,
+            advHeaderStyle: "gradient",
+            advAnimations: true,
+            advScorePillStyle: "tinted",
+            maxThinkingTime: 0,
+            searchMoves: "",
+            autoRun: true,
+            streamerMode: false,
+            streamerStyle: "blur",
+            streamerHideOverlays: false,
+            streamerFakeName: "",
+            streamerFakeCountry: "off",
+            uiHidden: false,
+            fakeTitle: "off",
+            fakeMembership: "off",
+            saveGameHistory: true,
+            moveGrading: false,
+            gradeDepth: 15,
+            gradeOrder: "silent",
+            gradeDisplay: "both",
+            gradeEngine: "sf19_lite",
+            customGrades: {},
+            autoMove: false,
+            autoPremove: false,
+            premoveScrambleOnly: false,
+            autoHover: true,
+            autoQueue: false,
+            autoAbortLowGames: false,
+            autoAbortMinGames: 150,
+            autoDrawEnabled: false,
+            playInsufficientDraw: false,
+            showEvalBar: true,
+            showPVArrows: false,
+            showMultiBest: false,
+            multiBestCount: 3,
+            multiBestBadgeMode: "both",
+            simulateMouse: false,
+            simThinkMarkings: false,
+            simCuriosity: false,
+            pieceDefenseDisplay: "off",
+            showDefenseBoxes: false,
+            showThreatArrows: false,
+            showPinOverlays: false,
+            pinScope: "all",
+            pieceDefenseSide: "you",
+            engineFocus: "balanced",
+            focusAttack: 50,
+            focusSafety: 50,
+            focusSimplify: 50,
+            focusTolerance: 35,
+            autoSkill: false,
+            autoSkillFatigue: false,
+            autoSkillEndurance: 50,
+            autoSkillMin: 1000,
+            autoSkillAvg: 1600,
+            autoSkillMax: 2400,
+            pzDepth: 14,
+            pzAutoMove: true,
+            pzMoveKeybind: "None",
+            pzSpeed: "medium",
+            pzBarelyBeat: false,
+            pzStopRatingEnabled: false,
+            pzStopRating: 3999,
+            showGhostBoard: false,
+            ghostBoardPlies: 4,
+            ghostBoardOpacity: 0.65,
+            pvDepth: 5,
+            pvShowNumbers: false,
+            pvCustomGradient: false,
+            pvStartColor: "#FFFF00",
+            pvEndColor: "#FF0000",
+            minDelay: 0,
+            maxDelay: 0,
+            highlightColor: "#58a6ff",
+            visualType: "arrow",
+            outlineWidth: 2,
+            arrowOpacity: 0.85,
+            arrowWidth: 15,
+            visualDuration: 0.6,
+            visualFadeOut: true,
+            highlightPersist: true,
+            pmEnabled: false,
+            pmPreset: "site",
+            pmStyle: "classic",
+            pmWhiteFill: "#ffffff",
+            pmWhiteStroke: "#181b20",
+            pmBlackFill: "#23272e",
+            pmBlackStroke: "#0b0d10",
+            pmScale: 100,
+            pmWhiteOpacity: 100,
+            pmBlackOpacity: 100,
+            pmShadowBlur: 4,
+            pmShadowColor: "#000000",
+            pmWhiteGlow: 0,
+            pmBlackGlow: 0,
+            pmHue: 0,
+            pmSaturate: 100,
+            pmBrightness: 100,
+            pmContrast: 100,
+            pmAnimMs: -1,
+            bmEnabled: false,
+            bmPreset: "site",
+            bmLightColor: "#eeeed2",
+            bmDarkColor: "#769656",
+            bmTexture: "flat",
+            bmTexStrength: 35,
+            bmLastMoveColor: "#f6f669",
+            bmLastMoveOpacity: 50,
+            bmCheckColor: "#e63946",
+            bmBorderWidth: 0,
+            bmBorderColor: "#1f2937",
+            bmRadius: 6,
+            bmTileBevel: 0,
+            bmCoordsMode: "site",
+            bmCoordsColor: "#a0aec0",
+            bmBrightness: 100,
+            bmContrast: 100,
+            bmSaturate: 100,
+            mmPreset: "default",
+            mmShape: "arrow",
+            mmSize: 20,
+            mmColor: "#ffffff",
+            mmStroke: "#0d1117",
+            mmOpacity: 100,
+            mmRingEnabled: false,
+            mmRingColor: "#58a6ff",
+            mmRingSize: 18,
+            mmTrailEnabled: false,
+            mmTrailStyle: "dots",
+            mmTrailColor: "#58a6ff",
+            mmTrailWidth: 4,
+            mmTrailFadeMs: 260,
+            mmClickRipple: false,
+            mmSpeedMult: 1.0,
+            mmArcMult: 1.05,
+            mmHandedness: "right",
+            mmOvershootRate: 48,
+            mmTremorMult: 1.0,
+            mmDwellMult: 1.0,
+            mmIdleFreq: "normal",
+            mmPreAimRate: 74,
+            mmAttemptMult: 1.0,
+            mmZigZag: 0,
+            smPack: "off",
+            smVolume: 65,
+            smPitch: 1.0,
+            smWarmth: 4200,
+            smReverb: 15,
+            smEvtMove: true,
+            smEvtCapture: true,
+            smEvtCheck: true,
+            smEvtCastle: true,
+            smEvtPromo: true,
+            smEvtStart: true,
+            smEvtEnd: true,
+            smEvtLowTime: true,
+            smEvtBestReady: false,
+            themeBg: "rgba(15, 19, 24, 0.94)",
+            themeText: "#f0f6fc",
+            themeBorder: "rgba(255,255,255,0.12)",
+            themePrimary: "#2ea043",
+            menuOpacity: 0.96,
+            menuPosition: "top-right",
+            localModelId: "sf19_lite",
+            localPerfPreset: "standard",
+            localHashMB: 64,
+            localMoveOverhead: 100,
+            localSkillLevel: 20,
+            localLimitStrength: false,
+            localElo: 3190,
+            localShowWDL: false,
+            localMinThinkTime: 20,
+            localSlowMover: 100,
+            localContempt: 24,
+            localMaiaElo: 1500,
+            localMaiaTemp: 0.0,
+            localMaiaTopP: 0.95,
+            localServerUrl: "",
+            localServerDirect: true,
+            musicTab: "youtube",
+            musicGenre: "ambient",
+            radioCategory: "top40",
+            ytCategory: "lofi",
+            musicVolume: 0.45,
+            musicLoop: false,
+            musicShuffle: true,
+            hiddenPanelItems: {},
+            collapsedSubpanels: {},
+        };
+        const settings = {
+            ...DEFAULT_SETTINGS,
+            openingToggles: { ...DEFAULT_SETTINGS.openingToggles },
+            customGrades: { ...DEFAULT_SETTINGS.customGrades },
+            hiddenPanelItems: { ...DEFAULT_SETTINGS.hiddenPanelItems },
+            collapsedSubpanels: { ...DEFAULT_SETTINGS.collapsedSubpanels },
+            streamerHideTargets: { ...DEFAULT_SETTINGS.streamerHideTargets }
+        };
+
+        Object.assign(exports, {
+            state,
+            HUMAN_PRESETS,
+            DEFAULT_SETTINGS,
+            settings
+        });
+    });
+
+    // --- module: core/colors.js ---
+    __BC.define("core/colors.js", function (module, exports, require) {
+        // --- COLOR HELPERS ---
+        const hexToRgb = (hex) => {
+            const r = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return r ? { r: parseInt(r[1], 16), g: parseInt(r[2], 16), b: parseInt(r[3], 16) } : { r: 0, g: 0, b: 0 };
+        };
+        const rgbToHex = (r, g, b) => "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+        const rgbToHsl = (r, g, b) => {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h, s, l = (max + min) / 2;
+            if (max === min) h = s = 0;
+            else {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                switch (max) {
+                    case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                    case g: h = (b - r) / d + 2; break;
+                    case b: h = (r - g) / d + 4; break;
+                }
+                h /= 6;
+            }
+            return { h: h * 360, s: s * 100, l: l * 100 };
+        };
+        const hslToRgb = (h, s, l) => {
+            let r, g, b;
+            h /= 360; s /= 100; l /= 100;
+            if (s === 0) r = g = b = l;
+            else {
+                const hue2rgb = (p, q, t) => {
+                    if (t < 0) t += 1;
+                    if (t > 1) t -= 1;
+                    if (t < 1 / 6) return p + (q - p) * 6 * t;
+                    if (t < 1 / 2) return q;
+                    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+                    return p;
+                };
+                const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+                const p = 2 * l - q;
+                r = hue2rgb(p, q, h + 1 / 3);
+                g = hue2rgb(p, q, h);
+                b = hue2rgb(p, q, h - 1 / 3);
+            }
+            return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+        };
+
+        Object.assign(exports, {
+            hexToRgb,
+            rgbToHex,
+            rgbToHsl,
+            hslToRgb
+        });
+    });
+
+    // --- module: core/config.js ---
+    __BC.define("core/config.js", function (module, exports, require) {
+        const { state, settings } = require("core/state.js");
+        const getCgInitData = (...args) => require("chess/chessground-adapter.js").getCgInitData(...args);
+        const getCgGameProxy = (...args) => require("chess/chessground-adapter.js").getCgGameProxy(...args);
+
+        // --- CONFIGURATION ---
+        const CONFIG = {
+            BOARD_SEL: ".round__app__board cg-container, .round__app__board cg-board, .puzzle__board cg-container, .puzzle__board cg-board, .puz-board cg-container, .puz-board cg-board, .storm__board cg-container, .storm__board cg-board, .racer__board cg-container, .racer__board cg-board, cg-board, chess-board, wc-chess-board, #board, .board",
+            LOOP_MS: 50,
+
+            API: { MAX_DEPTH: 18, MAX_TIME: 2000 }
+        };
+
+        const _pageWin = (typeof unsafeWindow !== "undefined") ? unsafeWindow : (typeof window !== "undefined" ? window : globalThis);
+        const _sfDbgThrottleMap = {};
+        function sfDbg(tag, data = null) {
+            if (!state._sfDebug) return;
+            try {
+                const ts = (performance.now() / 1000).toFixed(2);
+                if (data !== null && data !== undefined) {
+                    const txt = typeof data === "string" ? data : JSON.stringify(data);
+                    console.log(`[SF-DBG +${ts}s] ${tag} ${txt}`);
+                } else {
+                    console.log(`[SF-DBG +${ts}s] ${tag}`);
+                }
+            } catch (_) {}
+        }
+        function sfDbgThrottle(key, ms, tag, dataFn) {
+            const now = performance.now();
+            if (_sfDbgThrottleMap[key] && (now - _sfDbgThrottleMap[key]) < ms) return;
+            _sfDbgThrottleMap[key] = now;
+            sfDbg(tag, typeof dataFn === "function" ? dataFn() : dataFn);
+        }
+
+        function getScriptVersion() {
+            let raw = "";
+            try {
+                if (typeof GM_info !== "undefined" && GM_info?.script?.version) raw = String(GM_info.script.version);
+                else if (typeof GM !== "undefined" && GM?.info?.script?.version) raw = String(GM.info.script.version);
+            } catch (_) {}
+            raw = raw.trim();
+            if (!raw) return "dev";
+            return /^v/i.test(raw) ? raw : `v${raw}`;
+        }
+
+        function isCgSite() {
+            if (location.hostname.includes("lichess.org")) {
+                if (getNormalizedPath() === "/") return Boolean(document.querySelector(".round__app__board cg-board, main.round"));
+                return Boolean(document.querySelector(".round__app__board cg-board, main.round, .puzzle__board cg-board, .puz-board cg-board, .storm__board cg-board, .racer__board cg-board, cg-board"));
+            }
+            if (location.hostname.includes("chess.com")) return false;
+            return Boolean(document.querySelector(".round__app__board cg-board, main.round"));
+        }
+
+        function getNormalizedPath() {
+            const raw = (location.pathname || "/").toLowerCase();
+            return raw.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/|$)/, "") || "/";
+        }
+
+        function isSafariOrWebKit() {
+            try {
+                const ua = navigator.userAgent || "";
+                if (/iPhone|iPad|iPod/i.test(ua)) return true;
+                if (/AppleWebKit/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|Firefox|FxiOS|Brave/i.test(ua)) return true;
+            } catch (_) {}
+            return false;
+        }
+
+        function isXraySandbox() {
+            try {
+                return typeof exportFunction === "function" && typeof window !== "undefined" && _pageWin !== window;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function exportPageFn(fn, targetScope = _pageWin) {
+            if (typeof fn !== "function") return fn;
+            if (isXraySandbox()) {
+                try {
+                    return exportFunction(fn, targetScope);
+                } catch (_) {
+                    return null;
+                }
+            }
+            return fn;
+        }
+
+        function assignPageFn(targetScope, prop, fn) {
+            if (!targetScope || !prop || typeof fn !== "function") return false;
+            if (isXraySandbox()) {
+                try {
+                    exportFunction(fn, targetScope, { defineAs: prop });
+                    return true;
+                } catch (_) {
+                    return false;
+                }
+            }
+            try {
+                targetScope[prop] = fn;
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function wrapPageCtor(OrigCtor, onConstruct) {
+            if (typeof OrigCtor !== "function") return null;
+            const PageProxy = _pageWin.Proxy || (typeof Proxy === "function" ? Proxy : null);
+            if (typeof PageProxy !== "function") return null;
+            const rawConstruct = function (target, args) {
+                const a0 = args ? args[0] : undefined;
+                const a1 = args ? args[1] : undefined;
+                const hasP = Boolean(args && args.length > 1 && a1 !== undefined);
+                const instance = hasP ? new target(a0, a1) : new target(a0);
+                try {
+                    if (typeof onConstruct === "function") onConstruct(instance, a0);
+                } catch (_) {}
+                return instance;
+            };
+            try {
+                if (isXraySandbox()) {
+                    if (typeof cloneInto === "function") {
+                        const cloned = cloneInto({}, _pageWin);
+                        exportFunction(rawConstruct, cloned, { defineAs: "construct" });
+                        return new PageProxy(OrigCtor, cloned);
+                    }
+                    const expConstruct = exportPageFn(rawConstruct, _pageWin);
+                    if (!expConstruct) return null;
+                    return new PageProxy(OrigCtor, { construct: expConstruct });
+                }
+                return new PageProxy(OrigCtor, { construct: rawConstruct });
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function isMobileDevice() {
+            try {
+                const ua = navigator.userAgent || "";
+                if (/Android|iPhone|iPad|iPod|Mobile|Kiwi/i.test(ua)) return true;
+                // iPadOS Safari defaults to a desktop Macintosh UA string.
+                if (/Macintosh/i.test(ua) && Number(navigator.maxTouchPoints) > 1) return true;
+                if (window.matchMedia?.("(pointer: coarse)")?.matches && window.innerWidth <= 900) return true;
+            } catch (_) {}
+            return false;
+        }
+
+        function isMobileOrLowRam() {
+            if (isMobileDevice()) return true;
+            try {
+                if (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 4) return true;
+            } catch (_) {}
+            return false;
+        }
+
+        function isPuzzlePage() {
+            const p = getNormalizedPath();
+            if (location.hostname.includes("lichess.org")) {
+                if (/^\/(training\/(themes|dashboard)|storm\/dashboard)(\/|$)/.test(p)) return false;
+                return /^\/(training|streak|storm|racer)(\/|$)/.test(p) || Boolean(document.querySelector(".puzzle__board, .puz-board, .racer-app, .storm-app, .storm__board, .racer__board"));
+            }
+            if (/^\/puzzles\/(leaderboard|stats|history)(\/|$)/.test(p)) return false;
+            return /^\/(puzzles|daily|daily-chess-puzzle)(\/|$)/.test(p);
+        }
+
+        function isLichessTrainingNoEnginePage() {
+            return location.hostname.includes("lichess.org") && /^\/(training|streak)(\/|$)/.test(getNormalizedPath());
+        }
+
+        function isLichessTrainingPage() {
+            return location.hostname.includes("lichess.org") && /^\/training(\/|$)/.test(getNormalizedPath());
+        }
+
+        function getLichessTrainingRating() {
+            if (!isLichessTrainingPage()) return null;
+            const el = document.querySelector(".puzzle__side__user__rating strong");
+            if (!el) return null;
+            const m = (el.textContent || "").trim().match(/\d+/);
+            return m ? parseInt(m[0], 10) : null;
+        }
+
+        function isPzStopRatingReached() {
+            if (!settings.pzStopRatingEnabled || !isLichessTrainingPage()) return false;
+            const cur = getLichessTrainingRating();
+            const target = parseInt(settings.pzStopRating, 10) || 0;
+            return cur !== null && target > 0 && cur >= target;
+        }
+
+        function isMultiplayerPuzzlePage() {
+            const p = getNormalizedPath();
+            if (location.hostname.includes("lichess.org")) {
+                return /^\/racer(\/|$)/.test(p) || Boolean(document.querySelector(".racer-app, .racer__board, .racer__race"));
+            }
+            return /^\/puzzles\/battles?(\/|$)/.test(p) || Boolean(document.querySelector(".battle-sidebar-playing-component"));
+        }
+
+        function isMultiplayerMode() {
+            if (isPuzzlePage()) return isMultiplayerPuzzlePage();
+            const p = getNormalizedPath();
+            if (!isCgSite()) {
+                if (/^\/(play\/(computer|bots|coach)|game\/computer|analysis|practice|endgames|lessons|vision|drills|classroom|coach|explorer|solo-chess)(\/|$)/.test(p)) return false;
+            } else {
+                if (/^\/(analysis|editor|practice|study|learn|coordinates)(\/|$)/.test(p)) return false;
+                if (getCgInitData()?.data?.opponent?.ai) return false;
+            }
+            return true;
+        }
+
+        function isSupportedScriptPage() {
+            const p = getNormalizedPath();
+            if (isPuzzlePage()) return true;
+            if (location.hostname.includes("lichess.org")) {
+                if (p === "/") return true;
+                if (/^\/(analysis|editor|study|practice|learn|coordinates|training\/(themes|dashboard)|storm\/dashboard|tv|watch|broadcast|forum|inbox|team|player|account)(\/|$)/.test(p)) return false;
+                return Boolean(document.querySelector(".round__app__board cg-board, main.round cg-board"));
+            }
+            if (p === "/" || /^\/(analysis|practice|endgames|drills|solo-chess|lessons|vision|classroom|explorer|home|stats|settings|messages|friends|clubs|watch|tv|news|articles|forum|events|courses|terms|members|play\/online\/(tournaments|watch)|puzzles\/(leaderboard|stats|history))(\/|$)/.test(p)) return false;
+            return /^\/(play|game|live|challenge)(\/|$)/.test(p) || Boolean(document.querySelector("chess-board, wc-chess-board"));
+        }
+
+        function getActiveDepth() { return isPuzzlePage() ? Math.max(18, parseInt(settings.pzDepth, 10) || 18) : settings.depth; }
+        function isAutoRunOn() { return isPuzzlePage() ? true : Boolean(settings.autoRun); }
+        function isAutoMoveOn() { return isPuzzlePage() ? Boolean(settings.pzAutoMove) : Boolean(settings.autoMove); }
+        function isSimMouseOn() { return !isPuzzlePage() && isAutoMoveOn() && Boolean(settings.simulateMouse); }
+        function isHumanModeActive() { return !isPuzzlePage() && Boolean(settings.humanMode); }
+        function isSilentOn() { return Boolean(settings.streamerMode && settings.streamerHideOverlays); }
+        function isEvalBarOn() { return isPuzzlePage() ? false : Boolean(settings.showEvalBar); }
+        function getMoveKeybind() { return isPuzzlePage() ? (settings.pzMoveKeybind || "None") : (settings.moveKeybind || "None"); }
+
+        function unwrapBoardEl(el) {
+            if (!el) return null;
+            try { return el.wrappedJSObject || el; } catch (_) { return el; }
+        }
+
+        function isVisibleDomEl(el) {
+            if (!el) return false;
+            try {
+                const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+                if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0)) return false;
+                if (typeof el.getBoundingClientRect === "function") {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                }
+            } catch (_) {}
+            return true;
+        }
+
+        function getActiveGame() {
+            if (isCgSite()) return getCgGameProxy();
+            const cur = unwrapBoardEl(state.board);
+            if (state.board?.isConnected && (cur?.game || state.board.game)) return cur?.game || state.board.game;
+            const cb = document.querySelector("chess-board#board-primary, wc-chess-board#board-primary, chess-board, wc-chess-board");
+            const rawCb = unwrapBoardEl(cb);
+            return rawCb?.game || cb?.game || null;
+        }
+
+
+        function isBoardFlipped(boardEl) {
+            const b = boardEl || state.board;
+            if (b?.classList?.contains("flipped")) return true;
+            const cgWrap = b?.closest?.(".cg-wrap") || (isCgSite() ? document.querySelector(".round__app__board .cg-wrap, .puzzle__board .cg-wrap, .puz-board .cg-wrap, .storm__board .cg-wrap, .racer__board .cg-wrap, .cg-wrap") : null);
+            if (cgWrap?.classList?.contains("orientation-black")) return true;
+            if (cgWrap?.classList?.contains("orientation-white")) return false;
+            if (isCgSite()) return false;
+            if (!b) return false;
+            const g = getActiveGame();
+            if (g?.getPlayingAs) {
+                const pa = g.getPlayingAs();
+                if (pa === "b" || pa === 2 || pa === "black") return true;
+            }
+            return false;
+        }
+
+        function positionSquareEl(el, alg, boardEl) {
+            if (!isCgSite() || !el || !alg || alg.length < 2) return;
+            const flipped = isBoardFlipped(boardEl);
+            const file = alg.charCodeAt(0) - 97;
+            const rank = parseInt(alg[1], 10) - 1;
+            el.style.left = ((flipped ? (7 - file) : file) * 12.5) + "%";
+            el.style.top = ((flipped ? rank : (7 - rank)) * 12.5) + "%";
+        }
+
+        Object.assign(exports, {
+            CONFIG,
+            _pageWin,
+            _sfDbgThrottleMap,
+            sfDbg,
+            sfDbgThrottle,
+            getScriptVersion,
+            isCgSite,
+            getNormalizedPath,
+            isSafariOrWebKit,
+            isXraySandbox,
+            exportPageFn,
+            assignPageFn,
+            wrapPageCtor,
+            isMobileDevice,
+            isMobileOrLowRam,
+            isPuzzlePage,
+            isLichessTrainingNoEnginePage,
+            isLichessTrainingPage,
+            getLichessTrainingRating,
+            isPzStopRatingReached,
+            isMultiplayerPuzzlePage,
+            isMultiplayerMode,
+            isSupportedScriptPage,
+            getActiveDepth,
+            isAutoRunOn,
+            isAutoMoveOn,
+            isSimMouseOn,
+            isHumanModeActive,
+            isSilentOn,
+            isEvalBarOn,
+            getMoveKeybind,
+            unwrapBoardEl,
+            isVisibleDomEl,
+            getActiveGame,
+            isBoardFlipped,
+            positionSquareEl
+        });
+    });
+
+    // --- module: core/storage.js ---
+    __BC.define("core/storage.js", function (module, exports, require) {
+        const { LOCAL_ENGINES, getEngineById } = require("engines/registry.js");
+        const { state, DEFAULT_SETTINGS, settings } = require("core/state.js");
+        const VALID_MODEL_IDS = new Set(LOCAL_ENGINES.map((e) => e.id));
+        const VALID_LANGUAGES = new Set(["en", "es", "fr", "de", "pt", "ru", "zh", "hi", "ar", "tr", "vi"]);
+        const VALID_LAYOUTS = new Set(["single", "double", "tabs"]);
+        const VALID_MOVE_AUDIO_MODES = new Set(["best", "played", "both"]);
+        const VALID_MOVE_AUDIO_STYLES = new Set(["standard", "semantic"]);
+        const VALID_STREAMER_STYLES = new Set(["off", "blur", "hide"]);
+        const VALID_STREAMER_MOUSE_PRESETS = new Set(["custom", "win11", "win_dark", "macos", "macos_light", "linux_adwaita", "chromeos", "stealth_sys"]);
+        const RECORD_SETTING_KEYS = new Set(["openingToggles", "customGrades", "hiddenPanelItems", "collapsedSubpanels", "streamerHideTargets"]);
+        const isPlainRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+        const clampNum = (raw, fallback, min, max) => {
+            const n = Number(raw);
+            return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+        };
+        function normalizeSettingValue(key, val) {
+            if (key === "localModelId") return VALID_MODEL_IDS.has(val) ? val : DEFAULT_SETTINGS.localModelId;
+            if (key === "language") return VALID_LANGUAGES.has(val) ? val : DEFAULT_SETTINGS.language;
+            if (key === "panelLayout") return VALID_LAYOUTS.has(val) ? val : DEFAULT_SETTINGS.panelLayout;
+            if (key === "highlightColor") return (typeof val === "string" && /^#[0-9a-f]{6}$/i.test(val)) ? val : DEFAULT_SETTINGS.highlightColor;
+            if (key === "moveAudioMode") return VALID_MOVE_AUDIO_MODES.has(val) ? val : DEFAULT_SETTINGS.moveAudioMode;
+            if (key === "moveAudioStyle") return VALID_MOVE_AUDIO_STYLES.has(val) ? val : DEFAULT_SETTINGS.moveAudioStyle;
+            if (key === "moveAudioRate") return clampNum(val, DEFAULT_SETTINGS.moveAudioRate, 0.7, 1.6);
+            if (key === "moveAudioVolume") return clampNum(val, DEFAULT_SETTINGS.moveAudioVolume, 0.1, 1.0);
+            if (key === "streamerStyle") return VALID_STREAMER_STYLES.has(val) ? val : DEFAULT_SETTINGS.streamerStyle;
+            if (key === "streamerMousePreset") return VALID_STREAMER_MOUSE_PRESETS.has(val) ? val : DEFAULT_SETTINGS.streamerMousePreset;
+            if (key === "streamerFakeName") return typeof val === "string" ? val.trim().slice(0, 32) : "";
+            if (key === "streamerFakeCountry") {
+                if (typeof val !== "string") return "off";
+                const c = val.trim();
+                if (!c || c.toLowerCase() === "off") return "off";
+                const up = c.toUpperCase();
+                return /^[A-Z]{2,3}$/.test(up) ? up : "off";
+            }
+            if (RECORD_SETTING_KEYS.has(key)) return isPlainRecord(val) ? { ...val } : { ...DEFAULT_SETTINGS[key] };
+            return val;
+        }
+        const { hexToRgb, rgbToHsl } = require("core/colors.js");
+        const { isCgSite, getScriptVersion } = require("core/config.js");
+
+        // --- SAVE/LOAD HELPERS ---
+        // --- LOCAL STORAGE HELPERS ---
+        function lsGet(key, def) {
+            try { const r = localStorage.getItem(key); if (r !== null) return JSON.parse(r); } catch(_) {}
+            return def;
+        }
+        function lsSet(key, val) {
+            try { localStorage.setItem(key, JSON.stringify(val)); } catch(_) {}
+        }
+
+        function getSiteKey() {
+            const h = (location.hostname || "").toLowerCase();
+            if (h.includes("lichess")) return "cg";
+            if (h.includes("chess.com")) return "cc";
+            return isCgSite() ? "cg" : "cc";
+        }
+
+        const SITE_UI_DEFAULTS = {
+            cc: {
+                menuPosition: "top-right",
+                panel: {
+                    single: { w: "390px", h: "auto", minW: 390 },
+                    double: { w: "560px", h: "auto", minW: 500 },
+                    tabs:   { w: "390px", h: "auto", minW: 390 },
+                    puzzle: { w: "438px", h: "auto", minW: 390 }
+                },
+                tally: { w: "276px", h: "auto", minW: 240, minH: 180, x: "auto", y: 64, right: 340 }
+            },
+            cg: {
+                menuPosition: "top-right",
+                panel: {
+                    single: { w: "390px", h: "auto", minW: 390 },
+                    double: { w: "560px", h: "auto", minW: 500 },
+                    tabs:   { w: "390px", h: "auto", minW: 390 },
+                    puzzle: { w: "438px", h: "auto", minW: 390 }
+                },
+                tally: { w: "276px", h: "auto", minW: 240, minH: 180, x: "auto", y: 64, right: 340 }
+            }
+        };
+
+        const SITE_ONLY_KEYS = new Set(["menuPosition"]);
+
+        function gmSave(storageKey, val) {
+            let gmOk = false;
+            try { if (typeof GM_setValue === "function") { GM_setValue(storageKey, val); gmOk = true; } } catch(_) {}
+            if (!gmOk) {
+                try { if (typeof GM !== "undefined" && typeof GM.setValue === "function") { Promise.resolve(GM.setValue(storageKey, val)).catch(() => {}); } } catch(_) {}
+                lsSet(storageKey, val);
+            }
+        }
+
+        function saveSetting(key, val) {
+            const safeVal = normalizeSettingValue(key, val);
+            settings[key] = safeVal;
+            if (MODEL_ONLY_KEYS.has(key)) return;
+            const storageKey = SITE_ONLY_KEYS.has(key) ? `bot_${getSiteKey()}_${key}` : `bot_${key}`;
+            gmSave(storageKey, safeVal);
+        }
+
+        const MODEL_SETTING_LIMITS = {
+            localHashMB: ["hashMB", 64, 1, 2048],
+            localMoveOverhead: ["moveOverhead", 100, 0, 5000],
+            localSkillLevel: ["skillLevel", 20, 0, 20],
+            localElo: ["elo", 3190, 1320, 3190],
+            localMinThinkTime: ["minThinkTime", 20, 0, 5000],
+            localSlowMover: ["slowMover", 100, 10, 1000],
+            localContempt: ["contempt", 24, -100, 100],
+            localMaiaElo: ["maiaElo", 1500, 600, 2600],
+            localMaiaTemp: ["maiaTemp", 0.0, 0.0, 1.5],
+            localMaiaTopP: ["maiaTopP", 0.95, 0.1, 1.0]
+        };
+        function saveModelSetting(key, val, modelId) {
+            const rawMid = modelId || settings.localModelId || DEFAULT_SETTINGS.localModelId;
+            const mid = VALID_MODEL_IDS.has(rawMid) ? rawMid : DEFAULT_SETTINGS.localModelId;
+            let safeVal = val;
+            if (key === "localLimitStrength" || key === "localShowWDL") {
+                safeVal = Boolean(val);
+            } else if (Object.prototype.hasOwnProperty.call(MODEL_SETTING_LIMITS, key)) {
+                const [defKey, fallback, min, max] = MODEL_SETTING_LIMITS[key];
+                const d = getEngineById(mid).defaults || {};
+                safeVal = clampNum(val, d[defKey] ?? fallback, min, max);
+            }
+            settings[key] = safeVal;
+            gmSave(`m_${mid}_${key}`, safeVal);
+        }
+
+        function loadModelSettings(modelId) {
+            const validId = VALID_MODEL_IDS.has(modelId) ? modelId : DEFAULT_SETTINGS.localModelId;
+            const m = getEngineById(validId);
+            const d = m.defaults;
+            const g = (k, def) => {
+                let v;
+                try { v = GM_getValue(`m_${validId}_${k}`); } catch(_) {}
+                if (v !== undefined && v !== null) return v;
+                const lsVal = lsGet(`m_${validId}_${k}`, def);
+                return (lsVal !== undefined && lsVal !== null) ? lsVal : def;
+            };
+            settings.localHashMB = clampNum(g("localHashMB", d.hashMB ?? 64), d.hashMB ?? 64, 1, 2048);
+            settings.localMoveOverhead = clampNum(g("localMoveOverhead", d.moveOverhead ?? 100), d.moveOverhead ?? 100, 0, 5000);
+            settings.localSkillLevel = clampNum(g("localSkillLevel", d.skillLevel ?? 20), d.skillLevel ?? 20, 0, 20);
+            settings.localLimitStrength = Boolean(g("localLimitStrength", d.limitStrength ?? false));
+            settings.localElo = clampNum(g("localElo", d.elo ?? 3190), d.elo ?? 3190, 1320, 3190);
+            settings.localShowWDL = Boolean(g("localShowWDL", d.showWDL ?? false));
+            settings.localMinThinkTime = clampNum(g("localMinThinkTime", d.minThinkTime ?? 20), d.minThinkTime ?? 20, 0, 5000);
+            settings.localSlowMover = clampNum(g("localSlowMover", d.slowMover ?? 100), d.slowMover ?? 100, 10, 1000);
+            settings.localContempt = clampNum(g("localContempt", d.contempt ?? 24), d.contempt ?? 24, -100, 100);
+            settings.localMaiaElo = clampNum(g("localMaiaElo", d.maiaElo ?? 1500), d.maiaElo ?? 1500, 600, 2600);
+            settings.localMaiaTemp = clampNum(g("localMaiaTemp", d.maiaTemp ?? 0.0), d.maiaTemp ?? 0.0, 0.0, 1.5);
+            settings.localMaiaTopP = clampNum(g("localMaiaTopP", d.maiaTopP ?? 0.95), d.maiaTopP ?? 0.95, 0.1, 1.0);
+        }
+
+        // Keys managed exclusively by loadModelSettings — do not load via bot_ prefix
+        const MODEL_ONLY_KEYS = new Set([
+            "localHashMB","localMoveOverhead","localSkillLevel","localLimitStrength",
+            "localElo","localShowWDL","localMinThinkTime","localSlowMover","localContempt",
+            "localMaiaElo","localMaiaTemp","localMaiaTopP"
+        ]);
+
+        function loadSettings() {
+            const site = getSiteKey();
+            Object.keys(DEFAULT_SETTINGS).forEach((k) => {
+                // Skip model-specific keys — loadModelSettings() handles them
+                if (MODEL_ONLY_KEYS.has(k)) return;
+                const storageKey = SITE_ONLY_KEYS.has(k) ? `bot_${site}_${k}` : `bot_${k}`;
+                let saved;
+                // Try GM storage first
+                try { saved = GM_getValue(storageKey); } catch(_) {}
+                // null is treated as missing (some GM implementations return null)
+                if (saved === undefined || saved === null) {
+                    saved = undefined;
+                    // Fall back to localStorage
+                    try { const raw = localStorage.getItem(storageKey); if (raw !== null) saved = JSON.parse(raw); } catch(_) {}
+                }
+                if (saved !== undefined && saved !== null) {
+                    settings[k] = saved;
+                } else if (SITE_ONLY_KEYS.has(k) && SITE_UI_DEFAULTS[site]?.[k] !== undefined) {
+                    settings[k] = SITE_UI_DEFAULTS[site][k];
+                }
+            });
+            if (settings.engineMode === "sfonline") settings.engineMode = "cloud";
+            for (const k of ["localModelId", "language", "panelLayout", "highlightColor", "moveAudioMode", "moveAudioStyle", "moveAudioRate", "moveAudioVolume", "streamerStyle", "streamerMousePreset", "openingToggles", "customGrades", "hiddenPanelItems", "collapsedSubpanels", "streamerHideTargets"]) {
+                const prev = settings[k];
+                const safe = normalizeSettingValue(k, prev);
+                settings[k] = safe;
+                if (safe !== prev && (!isPlainRecord(prev) || !isPlainRecord(safe))) {
+                    gmSave(SITE_ONLY_KEYS.has(k) ? `bot_${site}_${k}` : `bot_${k}`, safe);
+                }
+            }
+            // Merge legacy silentMode / pzSilentMode into unified Streamer Mode
+            let legSilent, legPzSilent, hasStreamerSaved;
+            try { legSilent = GM_getValue("bot_silentMode"); } catch (_) {}
+            if (legSilent === undefined || legSilent === null) legSilent = lsGet("bot_silentMode", false);
+            try { legPzSilent = GM_getValue("bot_pzSilentMode"); } catch (_) {}
+            if (legPzSilent === undefined || legPzSilent === null) legPzSilent = lsGet("bot_pzSilentMode", false);
+            try { hasStreamerSaved = GM_getValue("bot_streamerMode"); } catch (_) {}
+            let lsStreamer = null;
+            try { lsStreamer = localStorage.getItem("bot_streamerMode"); } catch (_) {}
+            if ((hasStreamerSaved === undefined || hasStreamerSaved === null) && lsStreamer === null && (legSilent === true || legPzSilent === true)) {
+                settings.streamerMode = true;
+                settings.streamerHideOverlays = true;
+                gmSave("bot_streamerMode", true);
+                gmSave("bot_streamerHideOverlays", true);
+            }
+            if (!settings.uiKeybind || String(settings.uiKeybind).trim() === "") {
+                settings.uiKeybind = "Alt+H";
+            }
+            settings.streamerHideTargets = {
+                ...DEFAULT_SETTINGS.streamerHideTargets,
+                ...(isPlainRecord(settings.streamerHideTargets) ? settings.streamerHideTargets : {})
+            };
+            let gmBox, gmArr;
+            try { gmBox = GM_getValue("bot_showDefenseBoxes"); } catch(_) {}
+            try { gmArr = GM_getValue("bot_showThreatArrows"); } catch(_) {}
+            const lsBox = lsGet("bot_showDefenseBoxes", undefined);
+            const lsArr = lsGet("bot_showThreatArrows", undefined);
+            if ((gmBox === undefined || gmBox === null) && lsBox === undefined && (settings.pieceDefenseDisplay === "boxes" || settings.pieceDefenseDisplay === "both")) {
+                settings.showDefenseBoxes = true;
+            }
+            if ((gmArr === undefined || gmArr === null) && lsArr === undefined && (settings.pieceDefenseDisplay === "arrows" || settings.pieceDefenseDisplay === "both")) {
+                settings.showThreatArrows = true;
+            }
+            let gmScramble;
+            try { gmScramble = GM_getValue("bot_scrambleMode"); } catch (_) {}
+            const hasSavedScramble = gmScramble !== undefined && gmScramble !== null;
+            let lsScramble = null;
+            try { lsScramble = localStorage.getItem("bot_scrambleMode"); } catch (_) {}
+            if (!hasSavedScramble && lsScramble === null && settings.humanMode) {
+                settings.scrambleMode = true;
+            }
+            let gmMinQ;
+            try { gmMinQ = GM_getValue("bot_autoQueueMinDelay"); } catch (_) {}
+            const hasMinQ = gmMinQ !== undefined && gmMinQ !== null;
+            let lsMinQ = null;
+            try { lsMinQ = localStorage.getItem("bot_autoQueueMinDelay"); } catch (_) {}
+            if (!hasMinQ && lsMinQ === null && settings.autoQueueDelay && settings.autoQueueDelay !== 2) {
+                settings.autoQueueMinDelay = Math.max(0.5, Number(settings.autoQueueDelay) || 2);
+                settings.autoQueueMaxDelay = Math.max(settings.autoQueueMinDelay, Number(settings.autoQueueDelay) || 2);
+            }
+            loadModelSettings(settings.localModelId || "sf19_lite");
+            let savedQCount;
+            try { savedQCount = GM_getValue("bot_autoQueuePlayedCount"); } catch(_) {}
+            if (savedQCount === undefined || savedQCount === null) savedQCount = lsGet("bot_autoQueuePlayedCount", 0);
+            state.autoQueuePlayedCount = settings.autoQueue ? Math.max(0, parseInt(savedQCount, 10) || 0) : 0;
+            if (!settings.autoQueue) gmSave("bot_autoQueuePlayedCount", 0);
+            state.uiVisible = !settings.uiHidden;
+            // Init HSL from loaded highlightColor so color picker is correct on first load
+            try {
+                const { r, g, b } = hexToRgb(settings.highlightColor || "#00eeff");
+                const _hsl = rgbToHsl(r, g, b);
+                state.h = _hsl.h; state.s = _hsl.s; state.l = _hsl.l;
+            } catch(_) { state.h = 185; state.s = 100; state.l = 50; }
+        }
+
+        const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+        const SITE_KEYS = ["cc", "cg"];
+        const SITE_LAYOUT_FORMATS = ["single", "double", "tabs", "puzzle"];
+        const SITE_LAYOUT_POSITIONS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+        const VALID_MENU_POSITIONS = new Set(["custom", ...SITE_LAYOUT_POSITIONS]);
+        const COLOR_HEX_KEYS = new Set([
+            "highlightColor", "advAccentColor", "pvStartColor", "pvEndColor",
+            "pmWhiteFill", "pmWhiteStroke", "pmBlackFill", "pmBlackStroke", "pmShadowColor",
+            "bmLightColor", "bmDarkColor", "bmLastMoveColor", "bmCheckColor", "bmBorderColor", "bmCoordsColor",
+            "mmColor", "mmStroke", "mmRingColor", "mmTrailColor",
+            "themeText", "themePrimary"
+        ]);
+        const COLOR_CSS_KEYS = new Set(["themeBg", "themeBorder"]);
+        const NUMERIC_SETTING_LIMITS = {
+            depth: [1, 30],
+            maxThinkingTime: [0, 600],
+            gradeDepth: [10, 20],
+            pzDepth: [1, 30],
+            pvDepth: [1, 15],
+            arrowWidth: [8, 45],
+            arrowOpacity: [0.2, 1],
+            outlineWidth: [1, 6],
+            visualDuration: [0, 5],
+            menuOpacity: [0.2, 1],
+            moveAudioRate: [0.7, 1.6],
+            moveAudioVolume: [0.1, 1],
+            multiBestCount: [1, 5],
+            ghostBoardPlies: [2, 6],
+            ghostBoardOpacity: [0.25, 0.9],
+            autoAbortMinGames: [1, 5000],
+            scrambleThresholdSec: [1, 60],
+            scrambleMinDelay: [0, 3],
+            scrambleMaxDelay: [0, 3],
+            autoQueueDelay: [0.5, 180],
+            autoQueueMinDelay: [0.5, 180],
+            autoQueueMaxDelay: [0.5, 180],
+            autoQueueMaxGames: [0, 999],
+            autoRematchDelay: [0.3, 60],
+            minDelay: [0, 180],
+            maxDelay: [0, 180],
+            focusAttack: [0, 100],
+            focusSafety: [0, 100],
+            focusSimplify: [0, 100],
+            focusTolerance: [10, 100],
+            autoSkillMin: [600, 3190],
+            autoSkillAvg: [600, 3190],
+            autoSkillMax: [600, 3190],
+            autoSkillEndurance: [0, 100],
+            skillReduction: [0, 100],
+            pzStopRating: [400, 5000],
+            advRadius: [6, 22],
+            advBlur: [0, 32],
+            advGlow: [0, 100],
+            advFontScale: [90, 115],
+            pmScale: [65, 115],
+            pmWhiteOpacity: [20, 100],
+            pmBlackOpacity: [20, 100],
+            pmShadowBlur: [0, 20],
+            pmWhiteGlow: [0, 16],
+            pmBlackGlow: [0, 16],
+            pmHue: [0, 360],
+            pmSaturate: [0, 200],
+            pmBrightness: [50, 150],
+            pmContrast: [50, 150],
+            pmAnimMs: [-1, 300],
+            bmTexStrength: [0, 100],
+            bmLastMoveOpacity: [0, 100],
+            bmBorderWidth: [0, 12],
+            bmRadius: [0, 20],
+            bmTileBevel: [0, 100],
+            bmBrightness: [60, 140],
+            bmContrast: [60, 140],
+            bmSaturate: [0, 180],
+            mmSize: [10, 40],
+            mmOpacity: [0, 100],
+            mmRingSize: [10, 36],
+            mmTrailWidth: [2, 12],
+            mmTrailFadeMs: [80, 650],
+            mmSpeedMult: [0.4, 2.5],
+            mmArcMult: [0, 2],
+            mmOvershootRate: [0, 100],
+            mmTremorMult: [0, 2],
+            mmDwellMult: [0.3, 2],
+            mmPreAimRate: [0, 100],
+            mmAttemptMult: [0, 2],
+            mmZigZag: [0, 100],
+            smVolume: [0, 100],
+            smPitch: [0.6, 1.6],
+            smWarmth: [400, 8000],
+            smReverb: [0, 100],
+            musicVolume: [0, 1]
+        };
+
+        function isSafeCssColor(val) {
+            if (typeof val !== "string") return false;
+            const s = val.trim();
+            if (!s || s.length > 64) return false;
+            if (/[;<>{}()]/.test(s) && !/^(?:rgba?|hsla?)\(\s*[\d.,%\s]+\)$/i.test(s)) return false;
+            if (/url\s*\(/i.test(s)) return false;
+            return /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?)\(\s*[\d.,%\s]+\)|transparent)$/i.test(s);
+        }
+
+        function sanitizeOpeningToggles(raw) {
+            if (!isPlainRecord(raw)) return null;
+            const out = {};
+            for (const rk of Object.keys(raw)) {
+                if (UNSAFE_KEYS.has(rk)) continue;
+                const entry = raw[rk];
+                if (isPlainRecord(entry)) {
+                    out[rk] = {
+                        w: entry.w !== false,
+                        b: entry.b !== false
+                    };
+                } else if (typeof entry === "boolean") {
+                    out[rk] = { w: entry, b: entry };
+                }
+            }
+            return out;
+        }
+
+        function sanitizeRecordObject(key, raw) {
+            if (key === "openingToggles") return sanitizeOpeningToggles(raw);
+            if (!isPlainRecord(raw)) return null;
+            const out = key === "streamerHideTargets" ? { ...DEFAULT_SETTINGS.streamerHideTargets } : {};
+            for (const rk of Object.keys(raw)) {
+                if (UNSAFE_KEYS.has(rk)) continue;
+                if (typeof raw[rk] === "boolean") out[rk] = raw[rk];
+            }
+            return out;
+        }
+
+        function sanitizeOpeningPlayerStats(raw) {
+            if (raw === null) return null;
+            if (!isPlainRecord(raw) || !isPlainRecord(raw.byId)) return undefined;
+            const byId = {};
+            for (const id of Object.keys(raw.byId)) {
+                if (UNSAFE_KEYS.has(id)) continue;
+                const st = raw.byId[id];
+                if (!isPlainRecord(st)) continue;
+                byId[id] = {
+                    wCount: Math.max(0, parseInt(st.wCount, 10) || 0),
+                    bCount: Math.max(0, parseInt(st.bCount, 10) || 0),
+                    wPct: clampNum(st.wPct, 0, 0, 100),
+                    bPct: clampNum(st.bPct, 0, 0, 100)
+                };
+            }
+            const site = (raw.site === "lichess" || raw.site === "local" || raw.site === "chesscom") ? raw.site : "chesscom";
+            return {
+                user: String(raw.user || "").slice(0, 80),
+                site,
+                totalW: Math.max(0, parseInt(raw.totalW, 10) || 0),
+                totalB: Math.max(0, parseInt(raw.totalB, 10) || 0),
+                scannedGames: Math.max(0, parseInt(raw.scannedGames, 10) || 0),
+                byId
+            };
+        }
+
+        function cloneSettingVal(key, val) {
+            if (key === "openingToggles" && isPlainRecord(val)) {
+                const out = {};
+                for (const rk of Object.keys(val)) {
+                    if (UNSAFE_KEYS.has(rk)) continue;
+                    const e = val[rk];
+                    out[rk] = isPlainRecord(e) ? { w: e.w !== false, b: e.b !== false } : { w: Boolean(e), b: Boolean(e) };
+                }
+                return out;
+            }
+            if (key === "openingPlayerStats" && isPlainRecord(val)) {
+                return sanitizeOpeningPlayerStats(val) ?? null;
+            }
+            if (RECORD_SETTING_KEYS.has(key)) {
+                return isPlainRecord(val) ? { ...val } : { ...DEFAULT_SETTINGS[key] };
+            }
+            return val;
+        }
+
+        function readGmOrLs(key, fallback = undefined) {
+            let v;
+            try { if (typeof GM_getValue === "function") v = GM_getValue(key); } catch (_) {}
+            if (v === undefined || v === null) v = lsGet(key, fallback);
+            return (v === undefined || v === null) ? fallback : v;
+        }
+
+        function sanitizeDimValue(raw, fallback) {
+            if (raw === "auto" || raw === "" || raw === null || raw === undefined) return fallback;
+            if (typeof raw === "number" && Number.isFinite(raw) && raw > 0 && raw <= 10000) return `${Math.round(raw)}px`;
+            if (typeof raw === "string") {
+                const s = raw.trim();
+                if (s.toLowerCase() === "auto") return "auto";
+                const m = s.match(/^(\d+(?:\.\d+)?)\s*(?:px)?$/i);
+                if (m) {
+                    const n = Number(m[1]);
+                    if (Number.isFinite(n) && n > 0 && n <= 10000) return `${Math.round(n)}px`;
+                }
+            }
+            return fallback;
+        }
+
+        function sanitizeOffsetValue(raw, fallback) {
+            if (raw === "auto" && fallback === "auto") return "auto";
+            if (raw === "" || raw === null || raw === undefined) return fallback;
+            if (typeof raw === "string" && raw.trim().toLowerCase() === "auto") return "auto";
+            const n = Number(raw);
+            if (Number.isFinite(n) && n >= 0 && n <= 10000) return Math.round(n);
+            return fallback;
+        }
+
+        function readSiteLayout(site) {
+            const s = site === "cg" ? "cg" : "cc";
+            const def = SITE_UI_DEFAULTS[s] || SITE_UI_DEFAULTS.cc;
+            const out = {
+                menuPosition: VALID_MENU_POSITIONS.has(readGmOrLs(`bot_${s}_menuPosition`, def.menuPosition))
+                    ? readGmOrLs(`bot_${s}_menuPosition`, def.menuPosition)
+                    : def.menuPosition,
+                isMini: Boolean(readGmOrLs(`bot_${s}_isMini`, false)),
+                pX: sanitizeOffsetValue(readGmOrLs(`bot_${s}_pX`, "auto"), "auto"),
+                pY: sanitizeOffsetValue(readGmOrLs(`bot_${s}_pY`, 0), 0),
+                tallyW: sanitizeDimValue(readGmOrLs(`bot_${s}_tallyW`, def.tally.w), def.tally.w),
+                tallyH: sanitizeDimValue(readGmOrLs(`bot_${s}_tallyH`, def.tally.h), def.tally.h),
+                tallyX: sanitizeOffsetValue(readGmOrLs(`bot_${s}_tallyX`, def.tally.x), def.tally.x),
+                tallyY: sanitizeOffsetValue(readGmOrLs(`bot_${s}_tallyY`, def.tally.y), def.tally.y)
+            };
+            for (const fmt of SITE_LAYOUT_FORMATS) {
+                const pd = def.panel[fmt] || { w: "390px", h: "auto" };
+                out[`panelW_${fmt}`] = sanitizeDimValue(readGmOrLs(`bot_${s}_panelW_${fmt}`, pd.w), pd.w);
+                out[`panelH_${fmt}`] = sanitizeDimValue(readGmOrLs(`bot_${s}_panelH_${fmt}`, pd.h), pd.h);
+            }
+            for (const pos of SITE_LAYOUT_POSITIONS) {
+                out[`panelOffsetX_${pos}`] = sanitizeOffsetValue(readGmOrLs(`bot_${s}_panelOffsetX_${pos}`, ""), "");
+                out[`panelOffsetY_${pos}`] = sanitizeOffsetValue(readGmOrLs(`bot_${s}_panelOffsetY_${pos}`, ""), "");
+            }
+            return out;
+        }
+
+        function sanitizeSiteLayoutEntry(site, raw) {
+            if (!isPlainRecord(raw)) return null;
+            const s = site === "cg" ? "cg" : "cc";
+            const def = SITE_UI_DEFAULTS[s] || SITE_UI_DEFAULTS.cc;
+            const out = {};
+            if (typeof raw.menuPosition === "string" && VALID_MENU_POSITIONS.has(raw.menuPosition)) {
+                out.menuPosition = raw.menuPosition;
+            }
+            if (typeof raw.isMini === "boolean") out.isMini = raw.isMini;
+            if ("pX" in raw) out.pX = sanitizeOffsetValue(raw.pX, "auto");
+            if ("pY" in raw) out.pY = sanitizeOffsetValue(raw.pY, 0);
+            if ("tallyW" in raw) out.tallyW = sanitizeDimValue(raw.tallyW, def.tally.w);
+            if ("tallyH" in raw) out.tallyH = sanitizeDimValue(raw.tallyH, def.tally.h);
+            if ("tallyX" in raw) out.tallyX = sanitizeOffsetValue(raw.tallyX, def.tally.x);
+            if ("tallyY" in raw) out.tallyY = sanitizeOffsetValue(raw.tallyY, def.tally.y);
+            for (const fmt of SITE_LAYOUT_FORMATS) {
+                const pd = def.panel[fmt] || { w: "390px", h: "auto" };
+                if (`panelW_${fmt}` in raw) out[`panelW_${fmt}`] = sanitizeDimValue(raw[`panelW_${fmt}`], pd.w);
+                if (`panelH_${fmt}` in raw) out[`panelH_${fmt}`] = sanitizeDimValue(raw[`panelH_${fmt}`], pd.h);
+            }
+            for (const pos of SITE_LAYOUT_POSITIONS) {
+                if (`panelOffsetX_${pos}` in raw) out[`panelOffsetX_${pos}`] = sanitizeOffsetValue(raw[`panelOffsetX_${pos}`], "");
+                if (`panelOffsetY_${pos}` in raw) out[`panelOffsetY_${pos}`] = sanitizeOffsetValue(raw[`panelOffsetY_${pos}`], "");
+            }
+            return Object.keys(out).length ? out : null;
+        }
+
+        function readSavedModelSetting(modelId, key) {
+            const validId = VALID_MODEL_IDS.has(modelId) ? modelId : DEFAULT_SETTINGS.localModelId;
+            const m = getEngineById(validId);
+            const d = m.defaults || {};
+            let v;
+            try { v = GM_getValue(`m_${validId}_${key}`); } catch (_) {}
+            if (v === undefined || v === null) v = lsGet(`m_${validId}_${key}`, undefined);
+            if (key === "localLimitStrength" || key === "localShowWDL") {
+                if (v !== undefined && v !== null) return Boolean(v);
+                return key === "localLimitStrength" ? Boolean(d.limitStrength ?? false) : Boolean(d.showWDL ?? false);
+            }
+            if (Object.prototype.hasOwnProperty.call(MODEL_SETTING_LIMITS, key)) {
+                const [defKey, fallback, min, max] = MODEL_SETTING_LIMITS[key];
+                const defVal = d[defKey] ?? fallback;
+                return clampNum(v !== undefined && v !== null ? v : defVal, defVal, min, max);
+            }
+            return v;
+        }
+
+        function exportConfigPayload() {
+            const outSettings = {};
+            for (const k of Object.keys(DEFAULT_SETTINGS)) {
+                if (MODEL_ONLY_KEYS.has(k)) continue;
+                outSettings[k] = cloneSettingVal(k, settings[k]);
+            }
+            const modelSettings = {};
+            for (const eng of LOCAL_ENGINES) {
+                const entry = {};
+                for (const mk of MODEL_ONLY_KEYS) {
+                    entry[mk] = readSavedModelSetting(eng.id, mk);
+                }
+                modelSettings[eng.id] = entry;
+            }
+            const siteLayout = {};
+            for (const s of SITE_KEYS) {
+                siteLayout[s] = readSiteLayout(s);
+            }
+            return {
+                app: "best-cheat-for-chess-lichess",
+                format: 2,
+                version: getScriptVersion(),
+                exportedAt: new Date().toISOString(),
+                settings: outSettings,
+                modelSettings,
+                siteLayout
+            };
+        }
+
+        function parseImportedConfig(rawText) {
+            let data;
+            try {
+                data = JSON.parse(String(rawText || ""));
+            } catch (_) {
+                return { ok: false, error: "Invalid JSON file." };
+            }
+            if (!isPlainRecord(data)) {
+                return { ok: false, error: "Config file must be a JSON object." };
+            }
+            const rawSettings = isPlainRecord(data.settings) ? data.settings : data;
+            const cleanSettings = {};
+            let ignoredCount = 0;
+
+            for (const key of Object.keys(rawSettings)) {
+                if (UNSAFE_KEYS.has(key)) continue;
+                if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key) || MODEL_ONLY_KEYS.has(key)) {
+                    if (!isPlainRecord(data.settings) && ["app", "format", "version", "exportedAt", "modelSettings", "siteLayout"].includes(key)) continue;
+                    ignoredCount++;
+                    continue;
+                }
+                let val = rawSettings[key];
+                const defVal = DEFAULT_SETTINGS[key];
+                if (key === "visualType" && val === "boxes") val = "arrow";
+                if (key === "engineMode" && val === "sfonline") val = "cloud";
+
+                if (key === "openingPlayerStats") {
+                    const ps = sanitizeOpeningPlayerStats(val);
+                    if (ps === undefined) { ignoredCount++; continue; }
+                    cleanSettings[key] = ps;
+                } else if (RECORD_SETTING_KEYS.has(key)) {
+                    const rec = sanitizeRecordObject(key, val);
+                    if (!rec) { ignoredCount++; continue; }
+                    cleanSettings[key] = rec;
+                } else if (typeof defVal === "boolean") {
+                    if (typeof val !== "boolean") { ignoredCount++; continue; }
+                    cleanSettings[key] = val;
+                } else if (typeof defVal === "number") {
+                    const num = Number(val);
+                    if (!Number.isFinite(num)) { ignoredCount++; continue; }
+                    const lim = NUMERIC_SETTING_LIMITS[key];
+                    cleanSettings[key] = lim ? Math.max(lim[0], Math.min(lim[1], num)) : num;
+                } else if (typeof defVal === "string") {
+                    if (typeof val !== "string") { ignoredCount++; continue; }
+                    if (COLOR_HEX_KEYS.has(key)) {
+                        cleanSettings[key] = /^#[0-9a-f]{6}$/i.test(val.trim()) ? val.trim() : defVal;
+                    } else if (COLOR_CSS_KEYS.has(key)) {
+                        cleanSettings[key] = isSafeCssColor(val) ? val.trim() : defVal;
+                    } else if (key === "menuPosition") {
+                        cleanSettings[key] = VALID_MENU_POSITIONS.has(val) ? val : defVal;
+                    } else {
+                        cleanSettings[key] = normalizeSettingValue(key, val);
+                    }
+                }
+            }
+
+            const cleanModelSettings = {};
+            if (isPlainRecord(data.modelSettings)) {
+                for (const mid of Object.keys(data.modelSettings)) {
+                    if (UNSAFE_KEYS.has(mid) || !VALID_MODEL_IDS.has(mid)) { ignoredCount++; continue; }
+                    const rawModel = data.modelSettings[mid];
+                    if (!isPlainRecord(rawModel)) { ignoredCount++; continue; }
+                    const mDef = getEngineById(mid).defaults || {};
+                    const entry = {};
+                    for (const mk of Object.keys(rawModel)) {
+                        if (UNSAFE_KEYS.has(mk) || !MODEL_ONLY_KEYS.has(mk)) { ignoredCount++; continue; }
+                        const rv = rawModel[mk];
+                        if (mk === "localLimitStrength" || mk === "localShowWDL") {
+                            if (typeof rv !== "boolean") { ignoredCount++; continue; }
+                            entry[mk] = rv;
+                        } else if (Object.prototype.hasOwnProperty.call(MODEL_SETTING_LIMITS, mk)) {
+                            const num = Number(rv);
+                            if (!Number.isFinite(num)) { ignoredCount++; continue; }
+                            const [defKey, fallback, min, max] = MODEL_SETTING_LIMITS[mk];
+                            entry[mk] = clampNum(num, mDef[defKey] ?? fallback, min, max);
+                        }
+                    }
+                    if (Object.keys(entry).length) cleanModelSettings[mid] = entry;
+                }
+            }
+
+            const cleanSiteLayout = {};
+            if (isPlainRecord(data.siteLayout)) {
+                for (const s of Object.keys(data.siteLayout)) {
+                    if (UNSAFE_KEYS.has(s) || !SITE_KEYS.includes(s)) { ignoredCount++; continue; }
+                    const entry = sanitizeSiteLayoutEntry(s, data.siteLayout[s]);
+                    if (entry) cleanSiteLayout[s] = entry;
+                }
+            }
+
+            const totalKeys = Object.keys(cleanSettings).length +
+                Object.values(cleanModelSettings).reduce((acc, obj) => acc + Object.keys(obj).length, 0) +
+                Object.values(cleanSiteLayout).reduce((acc, obj) => acc + Object.keys(obj).length, 0);
+            if (totalKeys === 0) {
+                return { ok: false, error: "No valid settings found in this config file." };
+            }
+
+            return {
+                ok: true,
+                meta: {
+                    format: Number(data.format) || 1,
+                    version: typeof data.version === "string" ? data.version : "",
+                    exportedAt: typeof data.exportedAt === "string" ? data.exportedAt : "",
+                    validCount: totalKeys,
+                    ignoredCount
+                },
+                settings: cleanSettings,
+                modelSettings: cleanModelSettings,
+                siteLayout: cleanSiteLayout
+            };
+        }
+
+        function diffOpeningToggles(beforeObj, afterObj) {
+            const b = isPlainRecord(beforeObj) ? beforeObj : {};
+            const a = isPlainRecord(afterObj) ? afterObj : {};
+            const allIds = Array.from(new Set([...Object.keys(b), ...Object.keys(a)])).sort();
+            const changed = [];
+            for (const id of allIds) {
+                const bw = b[id] ? (b[id].w !== false) : true;
+                const bb = b[id] ? (b[id].b !== false) : true;
+                const aw = a[id] ? (a[id].w !== false) : true;
+                const ab = a[id] ? (a[id].b !== false) : true;
+                if (bw !== aw || bb !== ab) {
+                    const parts = [];
+                    if (bw !== aw) parts.push(`W:${bw ? "On" : "Off"}→${aw ? "On" : "Off"}`);
+                    if (bb !== ab) parts.push(`B:${bb ? "On" : "Off"}→${ab ? "On" : "Off"}`);
+                    changed.push(`${id} (${parts.join(", ")})`);
+                }
+            }
+            return changed;
+        }
+
+        function summarizePlayerStats(ps) {
+            if (!ps || !isPlainRecord(ps)) return "None";
+            return `${ps.user || "Unknown"} (${ps.site || "chesscom"}, ${ps.scannedGames || 0}g)`;
+        }
+
+        function diffRecordValues(beforeObj, afterObj) {
+            const b = isPlainRecord(beforeObj) ? beforeObj : {};
+            const a = isPlainRecord(afterObj) ? afterObj : {};
+            const allKeys = Array.from(new Set([...Object.keys(b), ...Object.keys(a)])).sort();
+            const changed = [];
+            for (const k of allKeys) {
+                const bv = Boolean(b[k]);
+                const av = Boolean(a[k]);
+                if (bv !== av) changed.push(`${k}: ${bv ? "On" : "Off"} → ${av ? "On" : "Off"}`);
+            }
+            return changed;
+        }
+
+        function diffImportedConfig(parsed) {
+            const diffs = [];
+            if (!parsed || !parsed.ok) return diffs;
+            for (const key of Object.keys(parsed.settings || {})) {
+                const before = settings[key];
+                const after = parsed.settings[key];
+                if (key === "openingToggles") {
+                    const rd = diffOpeningToggles(before, after);
+                    if (rd.length) diffs.push({ scope: "general", key, before, after, recordDiff: rd });
+                } else if (key === "openingPlayerStats") {
+                    const bs = JSON.stringify(before || null);
+                    const as = JSON.stringify(after || null);
+                    if (bs !== as) {
+                        diffs.push({
+                            scope: "general",
+                            key,
+                            before: summarizePlayerStats(before),
+                            after: summarizePlayerStats(after)
+                        });
+                    }
+                } else if (RECORD_SETTING_KEYS.has(key)) {
+                    const rd = diffRecordValues(before, after);
+                    if (rd.length) diffs.push({ scope: "general", key, before, after, recordDiff: rd });
+                } else if (before !== after) {
+                    diffs.push({ scope: "general", key, before, after });
+                }
+            }
+            const activeMid = parsed.settings?.localModelId || settings.localModelId || DEFAULT_SETTINGS.localModelId;
+            for (const mid of Object.keys(parsed.modelSettings || {})) {
+                const eng = getEngineById(mid);
+                const entry = parsed.modelSettings[mid];
+                for (const mk of Object.keys(entry)) {
+                    const before = (mid === activeMid && settings[mk] !== undefined) ? settings[mk] : readSavedModelSetting(mid, mk);
+                    const after = entry[mk];
+                    if (before !== after) {
+                        diffs.push({ scope: "model", modelId: mid, modelLabel: eng.label || mid, key: mk, before, after });
+                    }
+                }
+            }
+            for (const s of Object.keys(parsed.siteLayout || {})) {
+                const curLayout = readSiteLayout(s);
+                const nextLayout = parsed.siteLayout[s];
+                const siteLabel = s === "cg" ? "Lichess" : "Chess.com";
+                for (const lk of Object.keys(nextLayout)) {
+                    if (curLayout[lk] !== nextLayout[lk]) {
+                        diffs.push({ scope: "layout", site: s, siteLabel, key: lk, before: curLayout[lk], after: nextLayout[lk] });
+                    }
+                }
+            }
+            return diffs;
+        }
+
+        function applyImportedConfig(parsed) {
+            if (!parsed || !parsed.ok) return { appliedSettings: 0, appliedModels: 0, appliedLayouts: 0 };
+            let appliedSettings = 0;
+            let appliedModels = 0;
+            let appliedLayouts = 0;
+            for (const [key, val] of Object.entries(parsed.settings || {})) {
+                if (key === "openingPlayerStats") {
+                    const cloned = cloneSettingVal(key, val);
+                    settings[key] = cloned;
+                    gmSave(`bot_${key}`, cloned);
+                } else {
+                    saveSetting(key, cloneSettingVal(key, val));
+                }
+                appliedSettings++;
+            }
+            for (const [mid, entry] of Object.entries(parsed.modelSettings || {})) {
+                for (const [mk, mv] of Object.entries(entry)) {
+                    saveModelSetting(mk, mv, mid);
+                    appliedModels++;
+                }
+            }
+            const curSite = getSiteKey();
+            for (const [s, entry] of Object.entries(parsed.siteLayout || {})) {
+                for (const [lk, lv] of Object.entries(entry)) {
+                    gmSave(`bot_${s}_${lk}`, lv);
+                    if (s === curSite && lk === "menuPosition") settings.menuPosition = lv;
+                    appliedLayouts++;
+                }
+            }
+            loadModelSettings(settings.localModelId || DEFAULT_SETTINGS.localModelId);
+            state.uiVisible = !settings.uiHidden;
+            try {
+                const { r, g, b } = hexToRgb(settings.highlightColor || DEFAULT_SETTINGS.highlightColor);
+                const hsl = rgbToHsl(r, g, b);
+                state.h = hsl.h; state.s = hsl.s; state.l = hsl.l;
+            } catch (_) {}
+            return { appliedSettings, appliedModels, appliedLayouts };
+        }
+
+        Object.assign(exports, {
+            lsGet,
+            lsSet,
+            getSiteKey,
+            SITE_UI_DEFAULTS,
+            SITE_ONLY_KEYS,
+            SITE_KEYS,
+            SITE_LAYOUT_FORMATS,
+            SITE_LAYOUT_POSITIONS,
+            gmSave,
+            saveSetting,
+            saveModelSetting,
+            loadModelSettings,
+            MODEL_ONLY_KEYS,
+            loadSettings,
+            readSavedModelSetting,
+            readSiteLayout,
+            exportConfigPayload,
+            parseImportedConfig,
+            diffImportedConfig,
+            applyImportedConfig
+        });
+    });
+
+})();
