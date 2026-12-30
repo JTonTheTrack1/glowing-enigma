@@ -51,18 +51,18 @@
 // @grant         GM.xmlHttpRequest
 // @grant         unsafeWindow
 // @resource      stockfish.js https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single.js
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/01-core.js#sha256=BdR3+ssvCUmCqHlas4c4fAqxJUn1koSi6vvVcCalgG0=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/02-hooks.js#sha256=dYqAYeFlIVj5SWNTeuxyearGI045wA7drsuEWUWF54o=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/03-i18n.js#sha256=wwyBP3WJCQnvoTAFFFEOwM3tVRDe17lKvJftuvsfqIk=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/04-chess.js#sha256=g7b+OJK0GyCdWNrwV+X9P65m0ZvYtY/HhiguhPdu7gw=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/05-features.js#sha256=ifDEbHsh4tNyUc1Tan8o4ReZ/oD0Ek0H7xTu3dgEgfg=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/06-openings.js#sha256=v6oOMde0Ux/m9CAii28RR/6N6WqcLgIswi+EQ2X24/c=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/07-visuals.js#sha256=iiGaDryTIYpMaPBRbYaUWCVMQFXdSUySA2sq7p+xb0k=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/08-engines.js#sha256=lULLu1uiahsMJ3vbIs3mO7gotevXQfBZ+B9Q9f2fwOk=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/09-analysis.js#sha256=VKPuKdl6siYFZuANAxzJKZmApR7ILdYYf3nl+8jP+xQ=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/10-puzzles-automation.js#sha256=4rw/TvmrKcDMzbcDAijJaBBCN5jSSZvKnwO57jiODIE=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/11-ui.js#sha256=mafhOC8Rltght/3vISgRa/CU7KckW6PGlF5lwd22plQ=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/dist/12-main.js#sha256=Jm87qYDdokOLAWMACeKkg/KPJ140whLAqLj1xSZ3ooo=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/01-core.js#sha256=BdR3+ssvCUmCqHlas4c4fAqxJUn1koSi6vvVcCalgG0=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/02-hooks.js#sha256=dYqAYeFlIVj5SWNTeuxyearGI045wA7drsuEWUWF54o=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/03-i18n.js#sha256=wwyBP3WJCQnvoTAFFFEOwM3tVRDe17lKvJftuvsfqIk=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/04-chess.js#sha256=g7b+OJK0GyCdWNrwV+X9P65m0ZvYtY/HhiguhPdu7gw=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/05-features.js#sha256=ifDEbHsh4tNyUc1Tan8o4ReZ/oD0Ek0H7xTu3dgEgfg=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/06-openings.js#sha256=v6oOMde0Ux/m9CAii28RR/6N6WqcLgIswi+EQ2X24/c=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/07-visuals.js#sha256=iiGaDryTIYpMaPBRbYaUWCVMQFXdSUySA2sq7p+xb0k=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/08-engines.js#sha256=lULLu1uiahsMJ3vbIs3mO7gotevXQfBZ+B9Q9f2fwOk=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/09-analysis.js#sha256=VKPuKdl6siYFZuANAxzJKZmApR7ILdYYf3nl+8jP+xQ=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/10-puzzles-automation.js#sha256=4rw/TvmrKcDMzbcDAijJaBBCN5jSSZvKnwO57jiODIE=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/11-ui.js#sha256=mafhOC8Rltght/3vISgRa/CU7KckW6PGlF5lwd22plQ=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@1551a04/dist/12-main.js#sha256=Jm87qYDdokOLAWMACeKkg/KPJ140whLAqLj1xSZ3ooo=
 // @antifeature   tracking Counts total live active users via a lightweight WebSocket (1-byte "p" keepalive ping every 10m only; zero usernames, cookies, IP logs, or game data sent or stored). Live graph: https://ech0.greasyfork.workers.dev
 // @run-at        document-start
 // ==/UserScript==
