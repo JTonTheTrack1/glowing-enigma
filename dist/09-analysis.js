@@ -4496,7 +4496,7 @@
         const { EvalBar, getEvalStatusData } = require("visuals/eval-bar.js");
         const { getEffectiveLocalModelId } = require("engines/engine-core.js");
         const { computeGap12WinPct, pumpGraderQueue, recordGradeSnapshot } = require("engines/grader.js");
-        const { computeWhiteFirstMoveDelayMs } = require("analysis/human-gradient.js");
+        const { computeWhiteFirstMoveDelayMs, isWorstMoveMode } = require("analysis/human-gradient.js");
         const { analyzeCloud } = require("analysis/cloud-apis.js");
         const { analyzeLocal } = require("analysis/local-analyze.js");
         const getPuzzleSolutionObj = (...args) => require("puzzles/solution-reader.js").getPuzzleSolutionObj(...args);
