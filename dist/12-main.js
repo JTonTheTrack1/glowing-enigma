@@ -1040,7 +1040,7 @@
                         const hoverVerifying = Boolean(state._hoverState && state._hoverState.phase === "verifying");
                         const needAnalyzeNow = Boolean(!pmGraceActive && !activePmOnBoard && !startPosLocked && settings.autoRun && isTurn && !state.isBrowsingHistory && (!state._hoverState || hoverVerifying) && clean !== state.lastSanitizedBoardFEN);
                         const needPlayNow = Boolean(
-                            !pmGraceActive && !activePmOnBoard && !startPosLocked && isAutoMoveOn() && isTurn && !state.isBrowsingHistory && !state.isThinking && !state._hoverState &&
+                            !pmGraceActive && !activePmOnBoard && !startPosLocked && !settings.premoveOnlyMode && isAutoMoveOn() && isTurn && !state.isBrowsingHistory && !state.isThinking && !state._hoverState &&
                             !state._playMoveInFlight && state.currentBestMove && state.lastSentFEN &&
                             clean.split(" ")[0] === state.lastSentFEN.split(" ")[0] &&
                             (!Number.isFinite(state.moveTargetTime) || nowMs >= state.moveTargetTime)

@@ -185,6 +185,61 @@
             return new Worker(workerSrc);
         }
 
+        function buildWasmModuleEngine(jsCode, wasmBytes, nnueBuffers = []) {
+            revokeEngineBlobUrls();
+            if (!wasmBytes || !(wasmBytes.byteLength || wasmBytes.length)) {
+                throw new Error("Missing WASM binary payload");
+            }
+            const wasmBlobUrl = URL.createObjectURL(new Blob([wasmBytes], { type: "application/wasm" }));
+            const moduleBlobUrl = URL.createObjectURL(new Blob([jsCode], { type: "text/javascript" }));
+            const workerCode = `
+import createEngine from ${JSON.stringify(moduleBlobUrl)};
+const wasmUrl = ${JSON.stringify(wasmBlobUrl)};
+let engine = null;
+const pending = [];
+const pendingNnue = [];
+const reportError = (error) => postMessage("worker_err:" + (error?.stack || error?.message || String(error)));
+const setNnueBuffers = (buffers) => buffers.forEach((buffer, index) => engine.setNnueBuffer(buffer, index));
+self.onmessage = ({ data }) => {
+    if (data?.type === "nnue") {
+        if (engine) setNnueBuffers(data.buffers);
+        else pendingNnue.push(data.buffers);
+        return;
+    }
+    if (typeof data !== "string") return;
+    if (!engine) { pending.push(data); return; }
+    try { engine.uci(data); } catch (error) { reportError(error); }
+};
+try {
+    engine = await createEngine({
+        mainScriptUrlOrBlob: ${JSON.stringify(moduleBlobUrl)},
+        locateFile: (path, prefix) => path.endsWith(".wasm") ? wasmUrl : prefix + path,
+        listen: (line) => postMessage(String(line)),
+        printErr: (line) => postMessage("info string " + String(line)),
+        onError: reportError
+    });
+    for (const buffers of pendingNnue) setNnueBuffers(buffers);
+    pendingNnue.length = 0;
+    for (const command of pending) engine.uci(command);
+    pending.length = 0;
+} catch (error) {
+    reportError(error);
+}
+`;
+            const workerBlobUrl = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
+            state._engineBlobUrls = [wasmBlobUrl, moduleBlobUrl, workerBlobUrl];
+            sfDbg("LOCAL_WORKER_SPAWN", { format: "wasm-module", wasmBytes: wasmBytes.byteLength || wasmBytes.length || 0 });
+            const worker = new Worker(workerBlobUrl, { type: "module" });
+            const buffers = nnueBuffers.map((bytes) => {
+                if (bytes instanceof ArrayBuffer) return bytes;
+                return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+                    ? bytes.buffer
+                    : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            });
+            if (buffers.length) worker.postMessage({ type: "nnue", buffers }, buffers);
+            return worker;
+        }
+
         function isWasmCspError(msg) {
             const s = String(msg || "");
             return /Content Security Policy|wasm-unsafe-eval|unsafe-eval/i.test(s) && /WebAssembly|wasm|CompileError|instantiate/i.test(s);
@@ -357,6 +412,7 @@
             sendEngineInitCommands,
             revokeEngineBlobUrls,
             buildWasmPatchedEngine,
+            buildWasmModuleEngine,
             isWasmCspError,
             buildAsmJsEngine,
             finalizeEngine,
@@ -1903,6 +1959,7 @@
                 } else {
                     const jsKey = model.cacheKey + "_js";
                     const wasmKey = model.cacheKey + "_wasm";
+                    const nnueKey = model.cacheKey + "_nnue_0";
                     const isBundled = (model.id === "sf19_lite" && !!getBundledSfJs());
                     const finishWasm = (jsMeta) => {
                         inspectEntryMeta(db, wasmKey, (wasmMeta) => {
@@ -1910,14 +1967,18 @@
                             const wasmBytes = wasmMeta.bytes || 0;
                             const hasWasm = Boolean(wasmMeta.exists && wasmBytes > 10000);
                             const jsText = isBundled ? "📦 Bundled (@resource)" : (jsMeta.exists ? `💾 Saved in IndexedDB (${(jsMeta.bytes / 1024).toFixed(1)} KB)` : "○ Not Downloaded");
-                            const wasmMB = wasmBytes > 0 ? (wasmBytes / 1048576).toFixed(2) : 0;
-                            const wasmText = wasmMeta.exists ? `💾 Saved in IndexedDB (${wasmMB} MB)` : "○ Not Downloaded";
-                            finish({
-                                isCached: hasJs && hasWasm,
-                                jsStatus: jsText,
-                                wasmStatus: wasmText,
-                                totalMB: wasmMB
-                            });
+                            const finishAssets = (nnueMeta = { exists: true, bytes: 0 }) => {
+                                const nnueBytes = nnueMeta.bytes || 0;
+                                const hasNnue = !model.nnueUrls?.length || Boolean(nnueMeta.exists && nnueBytes > 100000);
+                                const totalBytes = wasmBytes + nnueBytes;
+                                const totalMB = totalBytes > 0 ? (totalBytes / 1048576).toFixed(2) : 0;
+                                const wasmText = hasWasm
+                                    ? `💾 Saved in IndexedDB (${(wasmBytes / 1048576).toFixed(2)} MB${model.nnueUrls?.length ? ` + NNUE ${(nnueBytes / 1048576).toFixed(1)} MB` : ""})`
+                                    : "○ Not Downloaded";
+                                finish({ isCached: hasJs && hasWasm && hasNnue, jsStatus: jsText, wasmStatus: wasmText, totalMB });
+                            };
+                            if (model.nnueUrls?.length) inspectEntryMeta(db, nnueKey, finishAssets);
+                            else finishAssets();
                         });
                     };
                     if (isBundled) finishWasm({ exists: true, bytes: 0 });
@@ -4425,7 +4486,7 @@
         const { state, settings } = require("core/state.js");
         const { sfDbg, isMobileDevice, isPuzzlePage, isSupportedScriptPage, getActiveDepth } = require("core/config.js");
         const { saveSetting } = require("core/storage.js");
-        const { setEngineStatus, revokeEngineBlobUrls, buildWasmPatchedEngine, buildAsmJsEngine, finalizeEngine, getEffectiveLocalModelId, onEngineWorkerError } = require("engines/engine-core.js");
+        const { setEngineStatus, revokeEngineBlobUrls, buildWasmPatchedEngine, buildWasmModuleEngine, buildAsmJsEngine, finalizeEngine, getEffectiveLocalModelId, onEngineWorkerError } = require("engines/engine-core.js");
         const { openCache, readCache, writeCache, deleteCache, deletePartialChunks, recordCacheMeta, invalidateStorageCache, isValidBinaryPayload, cancelActiveLocalDownloads, registerLocalDlHandle, xhrText, xhrBinary, getBundledSfJs, updateProgressUI, inspectModelStorage } = require("engines/cache-download.js");
         const { buildMaia3RuntimeBundle, spawnMaia3Worker } = require("engines/maia3.js");
         const { destroyGraderEngine, isLichessLobby, precacheGraderAssets, initGraderEngine } = require("engines/grader.js");
@@ -4573,6 +4634,30 @@
                         }
                         const jsKey = m.cacheKey + "_js";
                         const wasmKey = m.cacheKey + "_wasm";
+                        const cacheNnue = (index = 0) => {
+                            const urls = Array.isArray(m.nnueUrls) ? m.nnueUrls : [];
+                            if (!db || index >= urls.length) { finishCacheOnly(); return; }
+                            const key = `${m.cacheKey}_nnue_${index}`;
+                            readCache(db, key, (__, cached) => {
+                                if (isStale()) return;
+                                const bytes = cached ? (cached instanceof Uint8Array ? cached : new Uint8Array(cached)) : null;
+                                if (bytes && bytes.byteLength > 100000 && isValidBinaryPayload(bytes, urls[index])) {
+                                    recordCacheMeta(db, key, bytes);
+                                    cacheNnue(index + 1);
+                                    return;
+                                }
+                                if (cached) deleteCache(db, key);
+                                updateProgressUI(18, "Caching NNUE Network", `Network ${index + 1} of ${urls.length}`);
+                                registerLocalDlHandle(xhrBinary(
+                                    urls[index],
+                                    (network) => { writeCache(db, key, network); cacheNnue(index + 1); },
+                                    (e) => failLoad(e.message),
+                                    (pct, text) => { if (!isStale()) updateProgressUI(18 + Math.round(pct * 0.72), "Caching NNUE Network", text); },
+                                    [`${m.cacheKey}.nnue`],
+                                    { db, cacheKey: key + "_dl", approxBytes: m.nnueApproxBytes || 0 }
+                                ));
+                            });
+                        };
                         const cacheWasm = () => {
                             if (isStale()) return;
                             if (db) {
@@ -4581,18 +4666,18 @@
                                     const cwBytes = cw ? (cw instanceof Uint8Array ? cw : new Uint8Array(cw)) : null;
                                     if (cwBytes && isValidBinaryPayload(cwBytes, m.wasmUrl)) {
                                         recordCacheMeta(db, wasmKey, cwBytes);
-                                        finishCacheOnly();
+                                        cacheNnue();
                                         return;
                                     }
                                     if (cw) deleteCache(db, wasmKey);
                                     updateProgressUI(15, "Caching WASM Neural Weights", "Connecting...");
                                     registerLocalDlHandle(xhrBinary(
                                         m.wasmUrl,
-                                        (bytes) => { writeCache(db, wasmKey, bytes); finishCacheOnly(); },
+                                        (bytes) => { writeCache(db, wasmKey, bytes); cacheNnue(); },
                                         (e) => failLoad(e.message),
                                         (pct, txt) => { if (!isStale()) updateProgressUI(15 + Math.round(pct * 0.83), "Caching WASM Neural Weights", txt); },
                                         [m.cacheKey + ".wasm"],
-                                        { db, cacheKey: m.cacheKey + "_wasm_dl", approxBytes: m.approxBytes || 0 }
+                                        { db, cacheKey: m.cacheKey + "_wasm_dl", approxBytes: m.wasmApproxBytes || m.approxBytes || 0 }
                                     ));
                                 });
                             } else { finishCacheOnly(); }
@@ -4743,12 +4828,14 @@
                     const jsKey   = m.cacheKey + "_js";
                     const wasmKey = m.cacheKey + "_wasm";
 
-                    const launch = (jsCode, wasmBytes) => {
+                    const launch = (jsCode, wasmBytes, nnueBuffers = []) => {
                         if (isStale()) return;
                         if (getEffectiveLocalModelId() !== modelId) { state.engineLoadingInProgress = false; return; }
                         try {
                             updateProgressUI(95, "Compiling WebAssembly", "Instantiating Worker...");
-                            state.localEngine = buildWasmPatchedEngine(jsCode, wasmBytes);
+                            state.localEngine = m.workerType === "module"
+                                ? buildWasmModuleEngine(jsCode, wasmBytes, nnueBuffers)
+                                : buildWasmPatchedEngine(jsCode, wasmBytes);
                             state.localEngine.onerror = onEngineWorkerError;
                             state.localEngine.onmessage = handleLocalMessage;
                             finalizeEngine(modelId);
@@ -4789,6 +4876,57 @@
                     };
 
                     const skipIdbForServer = Boolean(settings.localServerUrl && settings.localServerDirect);
+                    const getNnue = (jsCode, wasmBytes, cb) => {
+                        const urls = Array.isArray(m.nnueUrls) ? m.nnueUrls : [];
+                        const buffers = [];
+                        const loadAt = (index) => {
+                            if (isStale()) return;
+                            if (index >= urls.length) { cb(jsCode, wasmBytes, buffers); return; }
+                            const url = urls[index];
+                            const key = `${m.cacheKey}_nnue_${index}`;
+                            const accept = (rawBytes) => {
+                                const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+                                if (bytes.byteLength < 100000 || !isValidBinaryPayload(bytes, url)) {
+                                    failLoad("Invalid NNUE payload");
+                                    return;
+                                }
+                                buffers.push(bytes);
+                                loadAt(index + 1);
+                            };
+                            const download = () => {
+                                updateProgressUI(16, "Downloading NNUE Network", `Network ${index + 1} of ${urls.length}`);
+                                registerLocalDlHandle(xhrBinary(
+                                    url,
+                                    (bytes) => {
+                                        if (db && !skipIdbForServer) writeCache(db, key, bytes);
+                                        if (!isStale()) accept(bytes);
+                                    },
+                                    (e) => failLoad("NNUE failed: " + e.message),
+                                    (pct, text) => {
+                                        if (!isStale()) updateProgressUI(16 + Math.round(pct * 0.72), "Downloading NNUE Network", text);
+                                    },
+                                    [`${m.cacheKey}.nnue`],
+                                    { db, cacheKey: key + "_dl", skipIdbWrite: skipIdbForServer, approxBytes: m.nnueApproxBytes || 0 }
+                                ));
+                            };
+                            if (db) {
+                                readCache(db, key, (_, cached) => {
+                                    if (isStale()) return;
+                                    if (cached) {
+                                        const bytes = cached instanceof Uint8Array ? cached : new Uint8Array(cached);
+                                        if (bytes.byteLength >= 100000 && isValidBinaryPayload(bytes, url)) {
+                                            recordCacheMeta(db, key, bytes);
+                                            accept(bytes);
+                                            return;
+                                        }
+                                        deleteCache(db, key);
+                                    }
+                                    download();
+                                });
+                            } else download();
+                        };
+                        loadAt(0);
+                    };
                     const getWasm = (jsCode, cb) => {
                         if (isStale()) return;
                         if (db) {
@@ -4798,7 +4936,7 @@
                                 if (cwBytes && isValidBinaryPayload(cwBytes, m.wasmUrl)) {
                                     recordCacheMeta(db, wasmKey, cwBytes);
                                     updateProgressUI(85, "Found in Local Storage", "Loading cached WASM...");
-                                    cb(jsCode, cwBytes);
+                                    getNnue(jsCode, cwBytes, cb);
                                 } else {
                                     if (cachedWasm) deleteCache(db, wasmKey);
                                     updateProgressUI(15, "Downloading WASM Neural Weights", "Connecting...");
@@ -4807,7 +4945,7 @@
                                             if (!skipIdbForServer) writeCache(db, wasmKey, bytes);
                                             if (isStale()) return;
                                             updateProgressUI(90, skipIdbForServer ? "Loaded from Shared Folder" : "Saved WASM to IndexedDB", "Done");
-                                            cb(jsCode, bytes);
+                                            getNnue(jsCode, bytes, cb);
                                         },
                                         (e) => failLoad("WASM failed: " + e.message),
                                         (pct, txt) => {
@@ -4816,17 +4954,17 @@
                                             updateProgressUI(overallPct, "Downloading WASM Neural Weights", txt);
                                         },
                                         [m.cacheKey + ".wasm"],
-                                        { db, cacheKey: m.cacheKey + "_wasm_dl", skipIdbWrite: skipIdbForServer, approxBytes: m.approxBytes || 0 }
+                                        { db, cacheKey: m.cacheKey + "_wasm_dl", skipIdbWrite: skipIdbForServer, approxBytes: m.wasmApproxBytes || m.approxBytes || 0 }
                                     ));
                                 }
                             });
                         } else {
                             registerLocalDlHandle(xhrBinary(m.wasmUrl,
-                                (bytes) => cb(jsCode, bytes),
+                                (bytes) => getNnue(jsCode, bytes, cb),
                                 (e)     => failLoad(e.message),
                                 (pct, text) => { if (!isStale()) updateProgressUI(pct, "Downloading WASM Neural Weights", text); },
                                 [m.cacheKey + ".wasm"],
-                                { approxBytes: m.approxBytes || 0 }
+                                { approxBytes: m.wasmApproxBytes || m.approxBytes || 0 }
                             ));
                         }
                     };
@@ -4886,16 +5024,20 @@
             openCache((dbErr, db) => {
                 if (!db) { loadLocalEngine(force); return; }
                 deletePartialChunks(db, m.cacheKey + "_wasm_dl", () =>
-                    deletePartialChunks(db, m.cacheKey + "_onnx_dl", () =>
-                        deletePartialChunks(db, "ort_wasm_1220", () =>
-                            deleteCache(db, "ort_mjs_1220", () =>
-                                deleteCache(db, m.cacheKey + "_js", () =>
-                                    deleteCache(db, m.cacheKey + "_wasm", () =>
-                                        deleteCache(db, m.cacheKey + "_onnx", () => {
-                                            const finishReinstall = () => deleteCache(db, m.cacheKey, () => loadLocalEngine(force));
-                                            if (m.format === "onnx") deleteCache(db, "maia3_js_bundle_v020_ort1220_r5", finishReinstall);
-                                            else finishReinstall();
-                                        })
+                    deletePartialChunks(db, m.cacheKey + "_nnue_0_dl", () =>
+                        deletePartialChunks(db, m.cacheKey + "_onnx_dl", () =>
+                            deletePartialChunks(db, "ort_wasm_1220", () =>
+                                deleteCache(db, "ort_mjs_1220", () =>
+                                    deleteCache(db, m.cacheKey + "_js", () =>
+                                        deleteCache(db, m.cacheKey + "_wasm", () =>
+                                            deleteCache(db, m.cacheKey + "_nnue_0", () =>
+                                                deleteCache(db, m.cacheKey + "_onnx", () => {
+                                                    const finishReinstall = () => deleteCache(db, m.cacheKey, () => loadLocalEngine(force));
+                                                    if (m.format === "onnx") deleteCache(db, "maia3_js_bundle_v020_ort1220_r5", finishReinstall);
+                                                    else finishReinstall();
+                                                })
+                                            )
+                                        )
                                     )
                                 )
                             )
@@ -4919,12 +5061,14 @@
                 const clearModelKeys = () => {
                     deleteCache(db, m.cacheKey + "_js", () =>
                         deleteCache(db, m.cacheKey + "_wasm", () =>
-                            deleteCache(db, m.cacheKey + "_onnx", () =>
-                                deleteCache(db, m.cacheKey, () => {
-                                    if (m.format === "onnx") {
-                                        deleteCache(db, "ort_mjs_1220", () => deleteCache(db, "maia3_js_bundle_v020_ort1220_r5", finishUninstall));
-                                    } else finishUninstall();
-                                })
+                            deleteCache(db, m.cacheKey + "_nnue_0", () =>
+                                deleteCache(db, m.cacheKey + "_onnx", () =>
+                                    deleteCache(db, m.cacheKey, () => {
+                                        if (m.format === "onnx") {
+                                            deleteCache(db, "ort_mjs_1220", () => deleteCache(db, "maia3_js_bundle_v020_ort1220_r5", finishUninstall));
+                                        } else finishUninstall();
+                                    })
+                                )
                             )
                         )
                     );

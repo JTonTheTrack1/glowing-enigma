@@ -2269,13 +2269,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
                         <button id="segCloud" class="seg-btn ${settings.engineMode!=='local'?'active':''}" data-i18n="cloud">Cloud</button>
                         <button id="segLocal" class="seg-btn ${settings.engineMode==='local'?'active':''}" data-i18n="local">Local</button>
                     </div>
-                    <div class="row game-only-ctrl" id="rowMoveSelection">
-                        <label for="selMoveSelection">Move Choice</label>
-                        <select id="selMoveSelection">
-                            <option value="best" ${settings.moveSelection !== "worst" ? "selected" : ""}>Best move</option>
-                            <option value="worst" ${settings.moveSelection === "worst" ? "selected" : ""}>Worst move</option>
-                        </select>
-                    </div>
                     <label class="switch-row game-only-ctrl" id="rowAutoFallback" data-i18n-title="autoSwitch">
                         <span data-i18n="autoSwitch">Auto-Switch</span>
                         <input type="checkbox" id="chkAutoFallback" ${settings.autoFallback ? "checked" : ""}>
@@ -2585,6 +2578,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
                         <label class="switch-row" id="rowPremove" data-i18n-title="autoPremove">
                             <span data-i18n="autoPremove">Premove</span>
                             <input type="checkbox" id="chkPremove" ${settings.autoPremove ? "checked" : ""}>
+                            <span class="switch-pill"></span>
+                        </label>
+                        <label class="switch-row" id="rowPremoveOnly">
+                            <span>Premove Only</span>
+                            <input type="checkbox" id="chkPremoveOnly" ${settings.premoveOnlyMode ? "checked" : ""}>
                             <span class="switch-pill"></span>
                         </label>
                         <label class="switch-row" id="rowPremoveScrOnly" style="display:${settings.autoPremove ? "flex" : "none"}; padding-left:8px;" data-i18n-title="premoveScrambleOnly">
@@ -4529,7 +4527,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
                 btnAnalyze: shadow.getElementById("btnAnalyze"),
                 segCloud: shadow.getElementById("segCloud"),
                 segLocal: shadow.getElementById("segLocal"),
-                selMoveSelection: shadow.getElementById("selMoveSelection"),
                 inpDepth: shadow.getElementById("inpDepth"),
                 rowHumanSubWrap: shadow.getElementById("rowHumanSubWrap"),
                 chkAutoFallback: shadow.getElementById("chkAutoFallback"),
@@ -4626,6 +4623,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
                 chkSimMarkings: shadow.getElementById("chkSimMarkings"),
                 chkSimCuriosity: shadow.getElementById("chkSimCuriosity"),
                 chkPremove: shadow.getElementById("chkPremove"),
+                chkPremoveOnly: shadow.getElementById("chkPremoveOnly"),
                 rowPremoveScrOnly: shadow.getElementById("rowPremoveScrOnly"),
                 chkPremoveScrambleOnly: shadow.getElementById("chkPremoveScrambleOnly"),
                 chkPlayInsufDraw: shadow.getElementById("chkPlayInsufDraw"),
@@ -5875,7 +5873,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
         const { sendEngineInitCommands } = require("engines/engine-core.js");
         const { destroyGraderEngine, initGraderEngine, enqueueGraderFen } = require("engines/grader.js");
         const { triggerAutoMove } = require("analysis/dispatch.js");
-        const { cancelOppTurnPrecompute } = require("automation/precompute.js");
+        const { cancelOppTurnPrecompute, scheduleOppTurnPrecompute } = require("automation/precompute.js");
         const { toggleAutoQueue } = require("automation/auto-queue.js");
         const { updateLocalSettingsUI } = require("ui/theme.js");
         const { updateUI } = require("ui/update-ui.js");
@@ -6282,11 +6280,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
                 saveSetting("localModelId", newId);
                 loadModelSettings(newId);
                 const m = getEngineById(newId);
-                if (m.format === "onnx" && settings.moveSelection === "worst") {
-                    saveSetting("moveSelection", "best");
-                    if (state.ui.selMoveSelection) state.ui.selMoveSelection.value = "best";
-                    state.lastMoveResult = "Worst move mode requires Stockfish; Maia provides probabilities, not position scores.";
-                }
                 if (m.format !== "onnx") {
                     const maxCap = settings.localPerfPreset === "low" ? Math.min(15, m.maxDepth) : m.maxDepth;
                     if (settings.depth > maxCap) {
@@ -7002,6 +6995,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
                 "streamerMode", "streamerStyle", "streamerHideOverlays", "uiHidden", "saveGameHistory",
                 "moveGrading", "gradeDepth", "gradeOrder", "gradeDisplay", "gradeEngine",
                 "autoMove", "autoPremove", "premoveScrambleOnly", "autoHover", "autoAbortLowGames", "autoAbortMinGames",
+                "premoveOnlyMode",
                 "autoDrawEnabled", "playInsufficientDraw", "showEvalBar", "simulateMouse", "simThinkMarkings", "simCuriosity",
                 "engineFocus", "focusAttack", "focusSafety", "focusSimplify", "focusTolerance",
                 "autoSkill", "autoSkillFatigue", "autoSkillEndurance", "autoSkillMin", "autoSkillAvg", "autoSkillMax", "minDelay", "maxDelay", "language",
@@ -8827,11 +8821,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
             // MODE SWITCHER
             const setMode = (m) => {
                 if (m !== "local") m = "cloud";
-                if (m === "local" && settings.moveSelection === "worst" && getEngineById(settings.localModelId || "sf19_lite").format === "onnx") {
-                    saveSetting("moveSelection", "best");
-                    state.ui.selMoveSelection.value = "best";
-                    state.lastMoveResult = "Worst move mode requires Stockfish; Maia provides probabilities, not position scores.";
-                }
                 saveSetting("engineMode", m);
                 state.ui.segCloud.classList.toggle("active", m === "cloud");
                 state.ui.segLocal.classList.toggle("active", m === "local");
@@ -8866,21 +8855,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
             };
             state.ui.segCloud.onclick = () => setMode("cloud");
             state.ui.segLocal.onclick = () => setMode("local");
-            state.ui.selMoveSelection.addEventListener("change", (e) => {
-                const selection = e.target.value === "worst" ? "worst" : "best";
-                if (selection === "worst" && settings.engineMode === "local" && getEngineById(settings.localModelId || "sf19_lite").format === "onnx") {
-                    e.target.value = settings.moveSelection || "best";
-                    state.lastMoveResult = "Worst move mode requires Stockfish; Maia provides probabilities, not position scores.";
-                    updateUI();
-                    return;
-                }
-                saveSetting("moveSelection", selection);
-                state.isThinking = false;
-                state.lastSanitizedBoardFEN = "";
-                analyze();
-                updateUI();
-            });
-
             state.ui.selMenuPos.value = settings.menuPosition;
             state.ui.btnAnalyze.onclick = () => {
                 sfDbg("BTN_ANALYZE_CLICK", {
@@ -9284,6 +9258,34 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
             }
             bind(state.ui.chkPremove, "autoPremove", "chk");
             bind(state.ui.chkPremoveScrambleOnly, "premoveScrambleOnly", "chk");
+            bind(state.ui.chkPremoveOnly, "premoveOnlyMode", "chk");
+            if (state.ui.chkPremoveOnly) {
+                const applyPremoveOnlyMode = (enabled) => {
+                    if (enabled) {
+                        saveSetting("autoMove", false);
+                        saveSetting("autoPremove", true);
+                        saveSetting("premoveScrambleOnly", false);
+                        saveSetting("autoHover", false);
+                        if (state._autoMoveTimerId) {
+                            clearTimeout(state._autoMoveTimerId);
+                            state._autoMoveTimerId = null;
+                        }
+                        cancelOppTurnPrecompute();
+                        cancelHoverMove();
+                        SimCursor.abortMarkings();
+                        SimCursor.clearThinkMarkings();
+                        SimCursor.hide();
+                        if (!isUserTurn(getActiveGame()) && state.lastSeenFEN) {
+                            scheduleOppTurnPrecompute(state.lastSeenFEN);
+                        }
+                    } else {
+                        cancelOppTurnPrecompute();
+                    }
+                    updateUI();
+                };
+                state.ui.chkPremoveOnly.addEventListener("change", (e) => applyPremoveOnlyMode(e.target.checked));
+                if (settings.premoveOnlyMode) applyPremoveOnlyMode(true);
+            }
             bind(state.ui.chkPlayInsufDraw, "playInsufficientDraw", "chk");
             bind(state.ui.chkAutoAbort, "autoAbortLowGames", "chk");
             if (state.ui.chkAutoAbort) {
@@ -10118,7 +10120,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
 
             // Main panel inputs
             setVal("inpDepth",     settings.depth);
-            setVal("selMoveSelection", settings.moveSelection || "best");
             setChk("chkAutoFallback", settings.autoFallback);
             setChk("chkRun",       settings.autoRun);
             setChk("chkStreamer",  settings.streamerMode);
@@ -10166,6 +10167,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
             setVal("inpGhostOpacity", settings.ghostBoardOpacity ?? 0.65);
             if (g("lblGhostOpacity")) g("lblGhostOpacity").textContent = Math.round((settings.ghostBoardOpacity ?? 0.65) * 100) + "%";
             setChk("chkMove",          settings.autoMove);
+            setChk("chkPremoveOnly",   settings.premoveOnlyMode);
             setChk("chkSimulateMouse", settings.simulateMouse);
             if (g("rowSimulateMouse")) g("rowSimulateMouse").style.display = settings.autoMove ? "flex" : "none";
             if (g("rowSimMouseOpts")) g("rowSimMouseOpts").style.display = (settings.autoMove && settings.simulateMouse && !isFolded("simMouse")) ? "flex" : "none";
@@ -10174,6 +10176,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
             setChk("chkPremove",       settings.autoPremove);
             if (g("rowPremoveScrOnly")) g("rowPremoveScrOnly").style.display = settings.autoPremove ? "flex" : "none";
             setChk("chkPremoveScrambleOnly", settings.premoveScrambleOnly);
+            for (const id of ["chkMove", "chkPremove", "chkPremoveScrambleOnly", "chkHover"]) {
+                if (g(id)) g(id).disabled = Boolean(settings.premoveOnlyMode);
+            }
             setChk("chkPlayInsufDraw", settings.playInsufficientDraw);
             setChk("chkAutoAbort",     settings.autoAbortLowGames);
             if (g("rowAutoAbortGames")) g("rowAutoAbortGames").style.display = settings.autoAbortLowGames ? "flex" : "none";

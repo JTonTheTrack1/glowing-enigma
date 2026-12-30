@@ -693,6 +693,10 @@
             };
         }
 
+        function isWorstMoveMode() {
+            return false;
+        }
+
         function applySkillReductionToPreset(basePreset, sr = getSkillReductionProfile()) {
             if (!basePreset || sr.level === 50) return basePreset;
             if (sr.skipMoveMod) {
@@ -1887,6 +1891,7 @@
             getEvalForYouFromPV,
             computeAutoSkillElo,
             getSkillReductionProfile,
+            isWorstMoveMode,
             applySkillReductionToPreset,
             eloToHumanPreset,
             pickAutoSkillMove,
@@ -1910,7 +1915,7 @@
         const { getMultiBestCount, buildCandidatesFromMultiPV, pickFocusMove } = require("visuals/pv-multibest.js");
         const { gmRequest } = require("engines/cache-download.js");
         const { triggerFallback } = require("engines/loader.js");
-        const { analyzeBoardGeometry, getLatestEvalForYou, getEvalForYouFromPV, computeAutoSkillElo, getSkillReductionProfile, eloToHumanPreset, pickAutoSkillMove, computeHumanGradientDecision, avoidUnnecessaryRepetition, isCheckmateMove } = require("analysis/human-gradient.js");
+        const { analyzeBoardGeometry, getLatestEvalForYou, getEvalForYouFromPV, computeAutoSkillElo, getSkillReductionProfile, isWorstMoveMode, eloToHumanPreset, pickAutoSkillMove, computeHumanGradientDecision, avoidUnnecessaryRepetition, isCheckmateMove } = require("analysis/human-gradient.js");
         const analyze = (...args) => require("analysis/dispatch.js").analyze(...args);
         const getScrambleConfig = (...args) => require("analysis/dispatch.js").getScrambleConfig(...args);
         const computeClockPacing = (...args) => require("analysis/dispatch.js").computeClockPacing(...args);
@@ -2020,7 +2025,7 @@
                     ? Math.round(rawCloudD * (1 - taper) + scrCapD * taper)
                     : rawCloudD;
                 actualDepth = Math.max(Math.min(4, effCloudCap), Math.min(effCloudCap, taperedCloudD));
-            } else if (!isPz && settings.humanMode && clocks) {
+            } else if (!isPz && isHumanModeActive() && clocks) {
                 const rawMaxD = Math.round(14 + timeDepthBonus - 2 * scrambleDrop + 2 * matPhase);
                 const taperedMaxD = Math.round(rawMaxD * (1 - taper * 0.65) + scrCapD * (taper * 0.65));
                 actualDepth = Math.max(Math.min(8, maxApiDepth), Math.min(maxApiDepth, taperedMaxD));
@@ -2034,7 +2039,7 @@
                 actualDepth = Math.min(actualDepth, isScramble ? scrCapD : 8);
             }
             const srCloud = getSkillReductionProfile();
-            if (!isPz && srCloud.depthDrop > 0) {
+            if (!isPz && !isWorstMoveMode() && srCloud.depthDrop > 0) {
                 actualDepth = Math.max(1, actualDepth - srCloud.depthDrop);
             }
             const mbWant = (!isPz && !isSilentOn() && settings.showMultiBest) ? getMultiBestCount() : 1;
@@ -2052,7 +2057,7 @@
                     : (!useHuman ? nonHumanPV : Math.max(mbWant, !settings.humanMode ? Math.min(3, maxPVForPreset) : (myMs > scr.threshMs ? maxPVForPreset : (myMs > 9000 ? Math.min(3, maxPVForPreset) : humanScrPV)))));
             const wantMultiPV = midCrunch ? Math.min(rawWantPV, Math.max(mbWant, 2)) : rawWantPV;
 
-            const requestedMultiPV = settings.moveSelection === "worst" && !isPz ? legalLen : wantMultiPV;
+            const requestedMultiPV = isWorstMoveMode() && !isPz ? legalLen : wantMultiPV;
             const finalMultiPV = Math.min(requestedMultiPV, Math.max(1, legalLen));
             const boardGeom = analyzeBoardGeometry(b64Now, sideToMove);
 
@@ -2173,7 +2178,7 @@
             let chosenPV = pv1?.continuationArr?.length ? pv1.continuationArr : (pv1?.pv ? pv1.pv.split(" ") : null);
             let chosenWin = pv1?.winChance ?? null;
             let chosenDepth = pv1?.depth || depth;
-            const worstCandidate = settings.moveSelection === "worst"
+            const worstCandidate = isWorstMoveMode()
                 ? Object.values(mpv).filter(p => p?.move && Number.isFinite(p.cpMover)).reduce((worst, p) => !worst || p.cpMover < worst.cpMover ? p : worst, null)
                 : null;
             if (worstCandidate) {
@@ -2322,9 +2327,15 @@
             dispatchCloudApi(finalFEN, depth, isRetry, tried, ctx);
         }
 
+        function getWorstLegalMoveCount(fen) {
+            try { return new ChessMini(fen).genLegalMoves().length; } catch (_) { return 0; }
+        }
+
         function dispatchCloudApi(finalFEN, depth, isRetry, tried, ctx) {
             if (finalFEN !== state.lastSentFEN || (!isPuzzlePage() && settings.engineMode === "local")) return;
-            const api = pickNextCloudApi(tried);
+            const api = isWorstMoveMode()
+                ? (tried.has("chessapi") ? null : "chessapi")
+                : pickNextCloudApi(tried);
             if (!api) {
                 triggerFallback();
                 return;
@@ -2339,7 +2350,7 @@
                 tried.add(api);
                 if (!state.cloudCooldowns) state.cloudCooldowns = {};
                 state.cloudCooldowns[api] = performance.now() + cooldownMs;
-                const next = pickNextCloudApi(tried);
+                const next = isWorstMoveMode() ? null : pickNextCloudApi(tried);
                 if (next) {
                     state.activeCloudApi = next;
                     state.lastLiveResult = formatLiveResult("!", { text: `${label} ${t("failedArrow")} -> ${CLOUD_API_LABELS[next]}`, color: "#d29922" }, "", reason || t("switchingEndpoint"));
@@ -2512,6 +2523,13 @@
                 const pvList = Array.from(byMove.values()).sort((a, b) => b.cpMover - a.cpMover);
                 if (!pvList.length) {
                     fallbackToPost();
+                    return;
+                }
+                const requiredLines = isWorstMoveMode() ? getWorstLegalMoveCount(finalFEN) : 0;
+                if (requiredLines > 0 && pvList.length < requiredLines) {
+                    settled = true;
+                    cleanup();
+                    onFail(`Cloud returned ${pvList.length}/${requiredLines} legal move evaluations`, 45000);
                     return;
                 }
                 state.localMultiPV = {};
@@ -2885,6 +2903,11 @@
 
                 const finishPost = () => {
                     if (isAborted() || sentFEN !== state.lastSentFEN || (!isPuzzlePage() && settings.engineMode === "local")) return;
+                    const requiredLines = isWorstMoveMode() ? getWorstLegalMoveCount(sentFEN) : 0;
+                    if (requiredLines > 0 && Object.keys(state.localMultiPV).length < requiredLines) {
+                        onFail(`Cloud returned ${Object.keys(state.localMultiPV).length}/${requiredLines} legal move evaluations`, 45000);
+                        return;
+                    }
                     const dur = ((performance.now() - state.analysisStartTime) / 1000).toFixed(2);
                     finalizeCloudHumanMove(state.localMultiPV[1] || pvEntries[0], sentFEN, depth, dur);
                 };
@@ -2972,7 +2995,7 @@
         const { readCache, deleteCache, recordCacheMeta, invalidateStorageCache, isValidBinaryPayload, registerLocalDlHandle, xhrBinary, updateProgressUI } = require("engines/cache-download.js");
         const { initGraderEngine, pumpGraderQueue } = require("engines/grader.js");
         const { loadLocalEngine } = require("engines/loader.js");
-        const { analyzeMoveFeatures, analyzeBoardGeometry, computeCognitiveContext, computeOpponentFingerprint, computePositionLandscape, computeNarrativeAffect, getLatestEvalForYou, getEvalForYouFromPV, computeAutoSkillElo, getSkillReductionProfile, eloToHumanPreset, pickAutoSkillMove, computeHumanTiming, computeHumanGradientDecision, avoidUnnecessaryRepetition, pickMaiaCandidate, isCheckmateMove } = require("analysis/human-gradient.js");
+        const { analyzeMoveFeatures, analyzeBoardGeometry, computeCognitiveContext, computeOpponentFingerprint, computePositionLandscape, computeNarrativeAffect, getLatestEvalForYou, getEvalForYouFromPV, computeAutoSkillElo, getSkillReductionProfile, isWorstMoveMode, eloToHumanPreset, pickAutoSkillMove, computeHumanTiming, computeHumanGradientDecision, avoidUnnecessaryRepetition, pickMaiaCandidate, isCheckmateMove } = require("analysis/human-gradient.js");
         const { prepareCloudHumanContext } = require("analysis/cloud-apis.js");
         const getScrambleConfig = (...args) => require("analysis/dispatch.js").getScrambleConfig(...args);
         const computeClockPacing = (...args) => require("analysis/dispatch.js").computeClockPacing(...args);
@@ -3012,6 +3035,8 @@
         }
 
         function analyzeLocal(fen, depth) {
+            state._maiaWorstEvalJob = null;
+            state._maiaWorstResolved = null;
             if (!isValidStandardFen(fen)) {
                 sfDbg("LOCAL_INVALID_FEN", { fen });
                 state.isThinking = false;
@@ -3111,7 +3136,7 @@
             const srLocal = getSkillReductionProfile();
             const effMaxD = settings.localPerfPreset === "low" ? Math.min(15, m.maxDepth) : m.maxDepth;
             let actualDepth = Math.min(depth, effMaxD);
-            if (!isPuzzlePage() && srLocal.depthDrop > 0) {
+            if (!isPuzzlePage() && !isWorstMoveMode() && srLocal.depthDrop > 0) {
                 actualDepth = Math.max(1, actualDepth - srLocal.depthDrop);
             }
 
@@ -3258,7 +3283,7 @@
                 : `position fen ${fen}`;
             const goDeepCmd = isScramble
                 ? `go depth ${Math.min(actualDepth, scrCapD)}`
-                : ((!isPz && settings.humanMode && clocks)
+                : ((!isPz && isHumanModeActive() && clocks)
                     ? (useHuman && humanCeiling <= 13
                         ? `go depth ${tankMaxD}`
                         : `go wtime ${clocks.wMs} btime ${clocks.bMs} winc ${clocks.incMs} binc ${clocks.incMs}`)
@@ -3286,7 +3311,7 @@
                     : (!useHuman ? nonHumanPV : Math.max(mbWant, !settings.humanMode ? Math.min(3, maxPVForPreset) : (myMs > scr.threshMs ? maxPVForPreset : (myMs > 9000 ? Math.min(3, maxPVForPreset) : humanScrPV)))));
             const wantMultiPV = midCrunch ? Math.min(rawWantPV, Math.max(mbWant, 2)) : rawWantPV;
 
-            const requestedMultiPV = settings.moveSelection === "worst" && !isPz ? legalLen : wantMultiPV;
+            const requestedMultiPV = isWorstMoveMode() && !isPz ? legalLen : wantMultiPV;
             const finalMultiPV = Math.min(requestedMultiPV, Math.max(1, legalLen));
             const isFullSendMode = settings.scramblePremoveMode === "fullsend";
             const scrCapMs = isFullSendMode
@@ -3377,7 +3402,7 @@
                 if (m.hasSkillLevel) cmds.push("setoption name Skill Level value 20");
                 if (m.hasMinThink && settings.localMinThinkTime > 20) cmds.push("setoption name Minimum Thinking Time value 20");
                 if (m.hasSlowMover && settings.localSlowMover !== 100) cmds.push("setoption name Slow Mover value 100");
-            } else if (state._pzForcedFullStrength || (!useHuman && !settings.autoSkill && state._humanForcedFullStrength)) {
+            } else if (state._pzForcedFullStrength || (!useHuman && !isWorstMoveMode() && !settings.autoSkill && state._humanForcedFullStrength)) {
                 state._pzForcedFullStrength = false;
                 state._humanForcedFullStrength = false;
                 if (m.hasNNUE) {
@@ -3388,13 +3413,13 @@
                 if (m.hasMinThink) cmds.push(`setoption name Minimum Thinking Time value ${settings.localMinThinkTime}`);
                 if (m.hasSlowMover) cmds.push(`setoption name Slow Mover value ${settings.localSlowMover}`);
             }
-            if (!isPz && useHuman) {
+            if (!isPz && (useHuman || isWorstMoveMode())) {
                 state._humanForcedFullStrength = true;
                 if (m.hasNNUE) cmds.push("setoption name UCI_LimitStrength value false");
                 if (m.hasSkillLevel) cmds.push("setoption name Skill Level value 20");
             }
             let goFinalCmd = goDeepCmd;
-            if (!isPz && settings.autoSkill && !useHuman) {
+            if (!isPz && settings.autoSkill && !useHuman && !isWorstMoveMode()) {
                 state._humanForcedFullStrength = true;
                 if (!state.gradeSnapshots?.[fen] && (m.hasNNUE || m.hasSkillLevel)) {
                     state.searchTrace.phase = "autoskill_eval";
@@ -3455,7 +3480,7 @@
                     }
                 }
             }
-            const armMs = (!isPz && ((settings.humanMode && clocks) || isScramble)) ? routineCapMs : 0;
+            const armMs = (!isPz && ((isHumanModeActive() && clocks) || isScramble)) ? routineCapMs : 0;
             cmds.push(posCmd, goFinalCmd);
             state.lastLiveResult = formatLiveResult("...", { text: "Analyzing...", color: "#58a6ff" }, "", "Calculating...");
             updateUI();
@@ -3484,6 +3509,95 @@
             }
         }
 
+
+        function getMaiaExpectedScore(result) {
+            const scoreFromWdl = (win, draw, loss = 0) => {
+                const total = win + draw + loss;
+                const scale = total > 1.5 ? total : 1;
+                return Math.max(0, Math.min(1, (win + draw * 0.5) / scale));
+            };
+            const wdl = result?.wdl;
+            if (wdl && typeof wdl.win === "number" && typeof wdl.draw === "number") {
+                return scoreFromWdl(wdl.win, wdl.draw, Number(wdl.loss) || 0);
+            }
+            if (Array.isArray(wdl) && wdl.length >= 2 && wdl.every(Number.isFinite)) {
+                return scoreFromWdl(wdl[0], wdl[1], Number(wdl[2]) || 0);
+            }
+            const winProbability = result?.winProbability;
+            return typeof winProbability === "number" && Number.isFinite(winProbability)
+                ? Math.max(0, Math.min(1, winProbability))
+                : null;
+        }
+
+        function startMaiaWorstEvaluation(fen, rootResult) {
+            let legalMoves;
+            try {
+                legalMoves = new ChessMini(fen).genLegalMoves().map(m => m.from + m.to + (m.promotion || ""));
+            } catch (_) {
+                legalMoves = [];
+            }
+            const job = {
+                fen,
+                rootResult,
+                legalMoves,
+                scores: [],
+                index: 0,
+                searchGen: state._activeSearchGen,
+                elo: state._lastMaiaElo || settings.localMaiaElo,
+                priorMoves: hasMatchingUciHistory(fen) ? state.uciHistory.slice() : null,
+                priorFens: Array.isArray(state.fenHistory) ? state.fenHistory.filter(f => f && isValidStandardFen(f)).slice(-7) : []
+            };
+            state._maiaWorstEvalJob = job;
+            state.isThinking = true;
+            state.lastLiveResult = formatLiveResult("...", { text: "Evaluating all legal moves with Maia...", color: "#58a6ff" }, "", `${legalMoves.length} candidate positions`);
+            updateUI();
+            job.advance = () => {
+                if (state._maiaWorstEvalJob !== job || state.lastSentFEN !== fen || state._activeSearchGen !== job.searchGen) return;
+                if (job.index >= job.legalMoves.length) {
+                    const worst = job.scores.reduce((a, b) => !a || b.score < a.score ? b : a, null);
+                    state._maiaWorstEvalJob = null;
+                    if (!worst) {
+                        state._maiaReqId = null;
+                        state.isThinking = false;
+                        state.lastMoveResult = formatMoveResult(getActiveModelTitle(), "Worst eval unavailable", "--");
+                        updateUI();
+                        return;
+                    }
+                    state._maiaWorstResolved = { fen, move: worst.move, winMover: worst.score };
+                    handleLocalMessage({ data: { type: "result", reqId: state._maiaReqId, result: rootResult } });
+                    return;
+                }
+
+                const move = job.legalMoves[job.index];
+                let childFen = null;
+                try {
+                    const child = new ChessMini(fen);
+                    if (child.moveUCI(move)) childFen = child.fen();
+                } catch (_) {}
+                if (!childFen) {
+                    job.index++;
+                    job.advance();
+                    return;
+                }
+                const reqId = (state._maiaRequestSeq = (state._maiaRequestSeq || 0) + 1);
+                state._maiaReqId = reqId;
+                state.localEngine.postMessage({
+                    type: "predict",
+                    reqId,
+                    fen: childFen,
+                    priorMoves: job.priorMoves ? [...job.priorMoves, move] : null,
+                    priorFens: job.priorMoves ? [] : job.priorFens,
+                    selfElo: job.elo,
+                    oppoElo: job.elo
+                });
+            };
+            if (!legalMoves.length) {
+                job.index = 0;
+                job.advance();
+            } else {
+                job.advance();
+            }
+        }
 
         function handleLocalMessage(e) {
             if (e?.currentTarget && state.localEngine && state.localEngine !== e.currentTarget) return;
@@ -3646,6 +3760,14 @@
                         if (pReq.resolve) pReq.resolve(null);
                         return;
                     }
+                    if (state._maiaWorstEvalJob && d.reqId === state._maiaReqId) {
+                        state._maiaWorstEvalJob = null;
+                        state._maiaReqId = null;
+                        state.isThinking = false;
+                        state.lastMoveResult = formatMoveResult(getActiveModelTitle(), "Worst eval unavailable", "--");
+                        updateUI();
+                        return;
+                    }
                     // Ignore late errors from cancelled/superseded requests.
                     if (d.reqId != null && d.reqId !== state._maiaReqId) return;
                     if (RT.engineInitTimer) { clearTimeout(RT.engineInitTimer); RT.engineInitTimer = null; }
@@ -3692,17 +3814,41 @@
                         return;
                     }
                     if (d.reqId == null || d.reqId !== state._maiaReqId) return;
+                    if (state._maiaWorstEvalJob) {
+                        const job = state._maiaWorstEvalJob;
+                        const childScore = getMaiaExpectedScore(d.result || {});
+                        if (childScore === null) {
+                            state._maiaWorstEvalJob = null;
+                            state._maiaReqId = null;
+                            state.isThinking = false;
+                            state.lastMoveResult = formatMoveResult(getActiveModelTitle(), "Worst eval unavailable", "--");
+                            updateUI();
+                            return;
+                        }
+                        job.scores.push({ move: job.legalMoves[job.index], score: 1 - childScore });
+                        job.index++;
+                        job.advance();
+                        return;
+                    }
+                    if (state._maiaSentFen !== state.lastSentFEN) return;
+                    if (isWorstMoveMode() && state._maiaWorstResolved?.fen !== state.lastSentFEN) {
+                        startMaiaWorstEvaluation(state.lastSentFEN, d.result || {});
+                        return;
+                    }
+                    const worstResolved = state._maiaWorstResolved?.fen === state.lastSentFEN ? state._maiaWorstResolved : null;
+                    state._maiaWorstResolved = null;
                     state._maiaReqId = null;
                     state._maiaTimeoutCount = 0;
-                    if (state._maiaSentFen !== state.lastSentFEN) return;
                     state.isThinking = false;
                     const res = d.result || {};
                     const cands = Array.isArray(res.candidates) ? res.candidates : [];
                     const sideToMove = (state.lastSentFEN?.split(" ")[1]) || "w";
-                    let winMover = (typeof res.winProbability === "number") ? res.winProbability : 0.5;
+                    let winMover = worstResolved ? worstResolved.winMover : ((typeof res.winProbability === "number") ? res.winProbability : 0.5);
                     // Honor the documented temperature/top-p settings. A reversal alone
                     // does not establish that a candidate is an invalid repetition.
-                    const picked = pickMaiaCandidate(cands, settings.localMaiaTemp, settings.localMaiaTopP, settings.skillReduction) || (res.bestMove ? { uci: res.bestMove, probability: 1 } : null);
+                    const picked = worstResolved
+                        ? { uci: worstResolved.move, probability: null }
+                        : (pickMaiaCandidate(cands, settings.localMaiaTemp, settings.localMaiaTopP, settings.skillReduction) || (res.bestMove ? { uci: res.bestMove, probability: 1 } : null));
                     const chosenMove = picked?.uci || res.bestMove;
                     if (!chosenMove) {
                         state.lastMoveResult = formatMoveResult(getActiveModelTitle(), "Done", "None");
@@ -3717,15 +3863,7 @@
                     const cpWhiteNow = Math.round(parseFloat(evalWhitePawns) * 100);
                     const duration = ((performance.now() - state.analysisStartTime) / 1000).toFixed(2);
 
-                    const worstCandidate = settings.moveSelection === "worst"
-                        ? Object.values(state.localMultiPV || {}).filter(p => p?.move && Number.isFinite(p.cpMover)).reduce((worst, p) => !worst || p.cpMover < worst.cpMover ? p : worst, null)
-                        : null;
-                    if (worstCandidate) {
-                        chosenMove = worstCandidate.move;
-                        chosenEval = worstCandidate.type === "mate" ? null : (worstCandidate.whiteVal / 100).toFixed(2);
-                        chosenMate = worstCandidate.type === "mate" ? worstCandidate.whiteVal : null;
-                        chosenPV = worstCandidate.pv ? worstCandidate.pv.split(" ") : chosenPV;
-                    } else if (isHumanModeActive()) {
+                    if (!worstResolved && isHumanModeActive()) {
                         const tr = state.searchTrace || {};
                         const b64 = tr.b64 || fenToBoard64(state.lastSentFEN);
                         const feat = analyzeMoveFeatures(chosenMove, b64, sideToMove, state.oppLastTo);
@@ -4253,7 +4391,15 @@
                         state.moveTargetTime = state.analysisStartTime + Math.max(minPostLead, ms - simLeadMs);
                         state.calculatedDelay = (Math.max(0, ms) / 1000).toFixed(2);
                     };
-                    if (isHumanModeActive()) {
+                    const worstCandidate = isWorstMoveMode()
+                        ? Object.values(state.localMultiPV || {}).filter(p => p?.move && Number.isFinite(p.cpMover)).reduce((worst, p) => !worst || p.cpMover < worst.cpMover ? p : worst, null)
+                        : null;
+                    if (worstCandidate) {
+                        chosenMove = worstCandidate.move;
+                        chosenMate = worstCandidate.type === "mate" ? worstCandidate.whiteVal : null;
+                        chosenEval = worstCandidate.type === "mate" ? null : (worstCandidate.whiteVal / 100).toFixed(2);
+                        chosenPV = worstCandidate.pv ? worstCandidate.pv.split(" ") : chosenPV;
+                    } else if (isHumanModeActive()) {
                         const decision = computeHumanGradientDecision(bestMove, state.localMultiPV, state.lastSentFEN, state.localStartClocks, { pickMove: true });
                         chosenMove = decision.move;
                         if (decision.pvObj) {
@@ -4529,7 +4675,7 @@
             const plyDisp = ((parseInt(fPartsDisp[5], 10) || 1) - 1) * 2 + (sideDisp === "b" ? 1 : 0);
             const isWhiteMove1 = sideDisp === "w" && plyDisp === 0;
 
-            const trapHit = isPz || settings.moveSelection === "worst" ? null : getTrapBookMove(finalFEN);
+            const trapHit = isPz || isWorstMoveMode() ? null : getTrapBookMove(finalFEN);
             if (trapHit) {
                 state.isThinking = false;
                 if (settings.engineMode !== "local") state.lastCloudSource = "__trap__";
@@ -4550,7 +4696,7 @@
                 return;
             }
 
-            if (!isPz && settings.openingBook && settings.moveSelection !== "worst") {
+            if (!isPz && settings.openingBook && !isWorstMoveMode()) {
                 if (!OpeningBook.loaded) OpeningBook.ensureLoaded();
                 if (settings.playerBookEnabled && !PlayerOpeningBook.moves && !PlayerOpeningBook.loading) PlayerOpeningBook.ensureLoaded();
                 const bookHit = OpeningRepertoire.pickMove(finalFEN);
@@ -4969,6 +5115,7 @@
                 clearTimeout(state._autoMoveTimerId);
                 state._autoMoveTimerId = null;
             }
+            if (!isPuzzlePage() && settings.premoveOnlyMode) return;
             const game = getActiveGame();
             if (!isAutoMoveOn() || !state.currentBestMove || !game || !isUserTurn(game) || isPzStopRatingReached()) {
                 sfDbg("TRIGGER_AM_SKIP", {

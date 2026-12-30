@@ -81,6 +81,31 @@
         // --- LOCAL ENGINE REGISTRY ---
         const LOCAL_ENGINES = [
             {
+                id:              "sf_dev_relaxed_simd",
+                label:           "Stockfish 20 Dev (Relaxed SIMD · NNUE)",
+                cdn:             "lichess",
+                format:          "wasm",
+                workerType:      "module",
+                cacheKey:        "sf_dev_relaxed_simd",
+                jsUrl:           "https://lichess.org/assets/hashed/sf_dev_relaxed-simd.3b6d9f77.js",
+                wasmUrl:         "https://lichess.org/assets/hashed/sf_dev_relaxed-simd.90d12ee6.wasm",
+                approxBytes:     75587461,
+                wasmApproxBytes: 675216,
+                nnueApproxBytes: 74883938,
+                nnueUrls:        ["https://lichess.org/assets/lifat/nnue/nn-bddd9d57eb87.nnue"],
+                maxDepth:        25,
+                hasHash:         true,
+                hasMoveOverhead: true,
+                hasSlowMover:    false,
+                hasSkillLevel:   true,
+                hasNNUE:         true,
+                hasWDL:          true,
+                hasContempt:     false,
+                hasMinThink:     true,
+                defaults: { hashMB: 64, moveOverhead: 100, skillLevel: 20,
+                            limitStrength: false, elo: 3190, showWDL: false, minThinkTime: 0 },
+            },
+            {
                 id:              "sf19_lite",
                 label:           "Stockfish 19 Lite (Latest NNUE · 1.8 MB)",
                 cdn:             "github",
@@ -473,7 +498,6 @@
 
         const DEFAULT_SETTINGS = {
             engineMode: "cloud",
-            moveSelection: "best",
             depth: 18,
             autoFallback: true,
             humanMode: false,
@@ -557,6 +581,7 @@
             customGrades: {},
             autoMove: false,
             autoPremove: false,
+            premoveOnlyMode: false,
             premoveScrambleOnly: false,
             autoHover: true,
             autoQueue: false,
@@ -1018,8 +1043,8 @@
 
         function getActiveDepth() { return isPuzzlePage() ? Math.max(18, parseInt(settings.pzDepth, 10) || 18) : settings.depth; }
         function isAutoRunOn() { return isPuzzlePage() ? true : Boolean(settings.autoRun); }
-        function isAutoMoveOn() { return isPuzzlePage() ? Boolean(settings.pzAutoMove) : Boolean(settings.autoMove); }
-        function isSimMouseOn() { return !isPuzzlePage() && isAutoMoveOn() && Boolean(settings.simulateMouse); }
+        function isAutoMoveOn() { return isPuzzlePage() ? Boolean(settings.pzAutoMove) : Boolean(settings.autoMove || settings.premoveOnlyMode); }
+        function isSimMouseOn() { return !isPuzzlePage() && !settings.premoveOnlyMode && isAutoMoveOn() && Boolean(settings.simulateMouse); }
         function isHumanModeActive() { return !isPuzzlePage() && Boolean(settings.humanMode); }
         function isSilentOn() { return Boolean(settings.streamerMode && settings.streamerHideOverlays); }
         function isEvalBarOn() { return isPuzzlePage() ? false : Boolean(settings.showEvalBar); }
