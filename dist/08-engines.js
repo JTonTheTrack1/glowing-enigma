@@ -231,12 +231,10 @@ try {
             sfDbg("LOCAL_WORKER_SPAWN", { format: "wasm-module", wasmBytes: wasmBytes.byteLength || wasmBytes.length || 0 });
             const worker = new Worker(workerBlobUrl, { type: "module" });
             const buffers = nnueBuffers.map((bytes) => {
-                if (bytes instanceof ArrayBuffer) return bytes;
-                return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-                    ? bytes.buffer
-                    : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+                const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                return view.byteOffset === 0 && view.byteLength === view.buffer.byteLength ? view : view.slice();
             });
-            if (buffers.length) worker.postMessage({ type: "nnue", buffers }, buffers);
+            if (buffers.length) worker.postMessage({ type: "nnue", buffers }, buffers.map((view) => view.buffer));
             return worker;
         }
 
