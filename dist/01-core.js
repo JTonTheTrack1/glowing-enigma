@@ -323,7 +323,7 @@
                 cacheKey:        "sparrow",
                 jsUrl:           "https://cdn.jsdelivr.net/gh/JTonTheTrack1/sparrow@main/sparrow/sparrow.js",
                 wasmUrl:         "https://cdn.jsdelivr.net/gh/JTonTheTrack1/sparrow@main/sparrow/sparrow.wasm",
-                nnueUrls:        ["https://cdn.jsdelivr.net/gh/JTonTheTrack1/sparrow@main/sparrow/sparrow.nnue"],
+                nnueUrls:        ["https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@main/sparrow.nnue"],
                 approxBytes:     4480000,
                 wasmApproxBytes: 4080000,
                 nnueApproxBytes: 394756,
