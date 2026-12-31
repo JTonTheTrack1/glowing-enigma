@@ -238,6 +238,51 @@ try {
             return worker;
         }
 
+        function buildSparrowEngine(jsCode, wasmBytes, nnueBuffers = []) {
+            revokeEngineBlobUrls();
+            if (!wasmBytes || !(wasmBytes.byteLength || wasmBytes.length)) {
+                throw new Error("Missing Sparrow WASM payload");
+            }
+            if (!nnueBuffers.length || !nnueBuffers[0]) {
+                throw new Error("Missing Sparrow NNUE payload");
+            }
+            const nnueBytes = nnueBuffers[0];
+            if ((nnueBytes.byteLength || nnueBytes.length) !== 394756) {
+                throw new Error("Invalid Sparrow NNUE payload");
+            }
+
+            const wasmBlobUrl = URL.createObjectURL(new Blob([wasmBytes], { type: "application/wasm" }));
+            const nnueBlobUrl = URL.createObjectURL(new Blob([nnueBytes], { type: "application/octet-stream" }));
+            const workerCode = `
+const sparrowFetch = self.fetch.bind(self);
+self.fetch = (input, init) => {
+    const requested = typeof input === "string" ? input : input?.url;
+    if (typeof requested === "string") {
+        const file = requested.split(/[?#]/)[0].split("/").pop();
+        if (file === "sparrow.wasm") return sparrowFetch(${JSON.stringify(wasmBlobUrl)}, init);
+        if (file === "sparrow.nnue") return sparrowFetch(${JSON.stringify(nnueBlobUrl)}, init);
+    }
+    return sparrowFetch(input, init);
+};
+self.addEventListener("error", (event) => {
+    self.postMessage("worker_err:" + (event.message || String(event.error || "Worker error")));
+});
+self.addEventListener("unhandledrejection", (event) => {
+    self.postMessage("worker_err:Unhandled Rejection: " + (event.reason?.message || String(event.reason)));
+});
+${jsCode}
+`;
+            const workerBlobUrl = URL.createObjectURL(new Blob([workerCode], { type: "application/javascript" }));
+            state._engineBlobUrls = [wasmBlobUrl, nnueBlobUrl, workerBlobUrl];
+            sfDbg("LOCAL_WORKER_SPAWN", { format: "sparrow", wasmBytes: wasmBytes.byteLength || wasmBytes.length || 0 });
+            try {
+                return new Worker(workerBlobUrl);
+            } catch (error) {
+                revokeEngineBlobUrls();
+                throw error;
+            }
+        }
+
         function isWasmCspError(msg) {
             const s = String(msg || "");
             return /Content Security Policy|wasm-unsafe-eval|unsafe-eval/i.test(s) && /WebAssembly|wasm|CompileError|instantiate/i.test(s);
@@ -411,6 +456,7 @@ try {
             revokeEngineBlobUrls,
             buildWasmPatchedEngine,
             buildWasmModuleEngine,
+            buildSparrowEngine,
             isWasmCspError,
             buildAsmJsEngine,
             finalizeEngine,
@@ -4484,7 +4530,7 @@ try {
         const { state, settings } = require("core/state.js");
         const { sfDbg, isMobileDevice, isPuzzlePage, isSupportedScriptPage, getActiveDepth } = require("core/config.js");
         const { saveSetting } = require("core/storage.js");
-        const { setEngineStatus, revokeEngineBlobUrls, buildWasmPatchedEngine, buildWasmModuleEngine, buildAsmJsEngine, finalizeEngine, getEffectiveLocalModelId, onEngineWorkerError } = require("engines/engine-core.js");
+        const { setEngineStatus, revokeEngineBlobUrls, buildWasmPatchedEngine, buildWasmModuleEngine, buildSparrowEngine, buildAsmJsEngine, finalizeEngine, getEffectiveLocalModelId, onEngineWorkerError } = require("engines/engine-core.js");
         const { openCache, readCache, writeCache, deleteCache, deletePartialChunks, recordCacheMeta, invalidateStorageCache, isValidBinaryPayload, cancelActiveLocalDownloads, registerLocalDlHandle, xhrText, xhrBinary, getBundledSfJs, updateProgressUI, inspectModelStorage } = require("engines/cache-download.js");
         const { buildMaia3RuntimeBundle, spawnMaia3Worker } = require("engines/maia3.js");
         const { destroyGraderEngine, isLichessLobby, precacheGraderAssets, initGraderEngine } = require("engines/grader.js");
@@ -4833,7 +4879,9 @@ try {
                             updateProgressUI(95, "Compiling WebAssembly", "Instantiating Worker...");
                             state.localEngine = m.workerType === "module"
                                 ? buildWasmModuleEngine(jsCode, wasmBytes, nnueBuffers)
-                                : buildWasmPatchedEngine(jsCode, wasmBytes);
+                                : m.workerType === "sparrow"
+                                    ? buildSparrowEngine(jsCode, wasmBytes, nnueBuffers)
+                                    : buildWasmPatchedEngine(jsCode, wasmBytes);
                             state.localEngine.onerror = onEngineWorkerError;
                             state.localEngine.onmessage = handleLocalMessage;
                             finalizeEngine(modelId);

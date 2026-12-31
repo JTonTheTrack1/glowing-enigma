@@ -31,4 +31,4 @@ end
 
 The search is intentionally capped at depth 4 to keep Roblox server execution
 bounded. It is a lightweight game engine, not a replacement for Stockfish or
-the browser userscript's Stockfish/Maia workers.
+the browser userscript's Stockfish/Maia/Sparrow workers.
