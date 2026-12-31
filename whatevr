@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          BEST Cheat for Chess.com & Lichess (NEW Stockfish 19, Maia-3 & Humanization)
 // @namespace     http://tampermonkey.net/
-// @version       18.1.4
+// @version       18.1.5
 // @description   High-performance Chess.com & Lichess assistant with Stockfish, Maia-3, Sparrow, extensive customization, and advanced engine analysis.
 // @author        Ech0
 // @copyright     2026, Ech0
@@ -51,18 +51,18 @@
 // @grant         GM.xmlHttpRequest
 // @grant         unsafeWindow
 // @resource      stockfish.js https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-lite-single.js
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/01-core.js#sha256=f0XqDxl4XAq717lLgKADtSoZgU1F52/HMb5/22dBoAk=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/02-hooks.js#sha256=dYqAYeFlIVj5SWNTeuxyearGI045wA7drsuEWUWF54o=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/03-i18n.js#sha256=wwyBP3WJCQnvoTAFFFEOwM3tVRDe17lKvJftuvsfqIk=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/04-chess.js#sha256=g7b+OJK0GyCdWNrwV+X9P65m0ZvYtY/HhiguhPdu7gw=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/05-features.js#sha256=ifDEbHsh4tNyUc1Tan8o4ReZ/oD0Ek0H7xTu3dgEgfg=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/06-openings.js#sha256=v6oOMde0Ux/m9CAii28RR/6N6WqcLgIswi+EQ2X24/c=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/07-visuals.js#sha256=iiGaDryTIYpMaPBRbYaUWCVMQFXdSUySA2sq7p+xb0k=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/08-engines.js#sha256=WOAnosHo0WSAsYKwKyknsvSpsF4GyHoPr9XKfDAZ07c=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/09-analysis.js#sha256=IEYNCEkzLrz5yipLUBvuJB4DhGaYE37ltC1SWVbPpwk=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/10-puzzles-automation.js#sha256=4rw/TvmrKcDMzbcDAijJaBBCN5jSSZvKnwO57jiODIE=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/11-ui.js#sha256=mafhOC8Rltght/3vISgRa/CU7KckW6PGlF5lwd22plQ=
-// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@8555d6a49ca88c6766d3be3a8868a72c6bfc9d82/dist/12-main.js#sha256=Jm87qYDdokOLAWMACeKkg/KPJ140whLAqLj1xSZ3ooo=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/01-core.js#sha256=qvFjfUDwpck56efz6/0vLURknWYLoc8wqT0UEcnVO+U=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/02-hooks.js#sha256=dYqAYeFlIVj5SWNTeuxyearGI045wA7drsuEWUWF54o=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/03-i18n.js#sha256=wwyBP3WJCQnvoTAFFFEOwM3tVRDe17lKvJftuvsfqIk=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/04-chess.js#sha256=g7b+OJK0GyCdWNrwV+X9P65m0ZvYtY/HhiguhPdu7gw=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/05-features.js#sha256=ifDEbHsh4tNyUc1Tan8o4ReZ/oD0Ek0H7xTu3dgEgfg=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/06-openings.js#sha256=v6oOMde0Ux/m9CAii28RR/6N6WqcLgIswi+EQ2X24/c=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/07-visuals.js#sha256=iiGaDryTIYpMaPBRbYaUWCVMQFXdSUySA2sq7p+xb0k=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/08-engines.js#sha256=WOAnosHo0WSAsYKwKyknsvSpsF4GyHoPr9XKfDAZ07c=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/09-analysis.js#sha256=IEYNCEkzLrz5yipLUBvuJB4DhGaYE37ltC1SWVbPpwk=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/10-puzzles-automation.js#sha256=4rw/TvmrKcDMzbcDAijJaBBCN5jSSZvKnwO57jiODIE=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/11-ui.js#sha256=mafhOC8Rltght/3vISgRa/CU7KckW6PGlF5lwd22plQ=
+// @require       https://cdn.jsdelivr.net/gh/JTonTheTrack1/glowing-enigma@d16e13d6451c5a4506e70ec910503c058467cf30/dist/12-main.js#sha256=Jm87qYDdokOLAWMACeKkg/KPJ140whLAqLj1xSZ3ooo=
 // @antifeature   tracking Counts total live active users via a lightweight WebSocket (1-byte "p" keepalive ping every 10m only; zero usernames, cookies, IP logs, or game data sent or stored). Live graph: https://ech0.greasyfork.workers.dev
 // @run-at        document-start
 // ==/UserScript==
